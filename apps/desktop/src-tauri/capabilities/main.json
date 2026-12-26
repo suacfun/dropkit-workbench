@@ -1,0 +1,1 @@
+{"identifier":"main","description":"Listen to local queue and file-drop events","windows":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten"]}
