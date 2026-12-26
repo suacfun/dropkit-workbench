@@ -237,6 +237,12 @@ export function Workspace({ page }: { page: Page }) {
       <div className="section-head">
         <h2>{t(home ? (files.length ? 'recommended' : 'common') : 'tools')}</h2>
       </div>
+      {(list.some((s) => !s.available && s.engine === 'ffmpeg') ||
+        files.some((f) => f.problem?.code === 'EngineNotFound')) && (
+        <button className="link" onClick={() => navigate('settings')}>
+          {t('engineHint')} →
+        </button>
+      )}
       {list.length ? <ToolList tools={list} /> : <p>{t('noTools')}</p>}
       {home && (
         <>

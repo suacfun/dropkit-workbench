@@ -11,3 +11,5 @@ The version labels describe engineering milestones, not public releases.
 - 1.0 • Stable signed, reproducible delivery. Hardware encoding, optional OCR, ARM64 and other platforms require their own test matrices.
 
 Track concrete coverage, caveats and measurements in docs/development. A locally built installer does not imply release approval.
+
+The image and media milestones have working Windows builds and test evidence in docs/development. Media engines stay external.

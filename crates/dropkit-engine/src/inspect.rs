@@ -17,6 +17,11 @@ pub fn identify(path:&Path)->Result<FileInfo>{
  Ok(v)=>{if v["animated"]==true{problem=Some(Problem::new(Code::Animation,"animated PNG/WebP"))}properties=v},
  Err(e)=>problem=Some(e)
  }
+ }else if mime.starts_with("audio/")||mime.starts_with("video/")||matches!(extension.as_str(),"mp4"|"mov"|"mkv"|"webm"|"avi"|"mp3"|"aac"|"ogg"|"wav"|"m4a"|"flac"|"opus"|"mka"){
+ kind=if mime.starts_with("audio/")||matches!(extension.as_str(),"mp3"|"aac"|"wav"|"flac"|"m4a"|"ogg"|"opus"){Kind::Audio}else{Kind::Video};
+ match crate::media::engine().and_then(|m|m.probe(path,&crate::control::Control::default())){
+ Ok((k,v))=>{kind=k;properties=v},Err(e)=>problem=Some(e)
+ }
  }else if mime_guess::from_path(path).first_raw().is_some_and(|x|x.starts_with("image/")){
  problem=Some(Problem::new(Code::UnsupportedFormat,"unsupported or mismatched image header"))
  }

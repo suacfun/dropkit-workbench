@@ -1,3 +1,4 @@
+import { Engines } from './media'
 import { useTranslation } from 'react-i18next'
 import { useApp, save, run, refresh } from './store'
 import { Select, Toggle, Destination } from './components'
@@ -65,6 +66,7 @@ export function Preferences() {
           />
         </label>
       </section>
+      <Engines />
       <section className="panel stack">
         <h2>{t('privacy')}</h2>
         <p>{t('privacyDesc')}</p>

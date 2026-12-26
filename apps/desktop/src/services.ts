@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { Settings, Task, Init, Selection, Action, Preview, Request } from './types'
 export const api = {
+  configure: (mode: 'check' | 'choose' | 'forget') => invoke<Init>('configure_media', { mode }),
   init: () => invoke<Init>('init'),
   save: (settings: Settings) => invoke<void>('save', { settings }),
   pick: (folder = false) => invoke<string[]>('pick', { folder }),

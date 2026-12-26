@@ -11,9 +11,9 @@ pub async fn blocking<T:Send+'static>(f:impl FnOnce()->Result<T>+Send+'static)->
 }
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
-pub struct Init {pub settings:Settings,pub tools:Vec<Spec>,pub version:String}
+pub struct Init {pub settings:Settings,pub tools:Vec<Spec>,pub version:String,pub media:Option<dropkit_engine::media::Capabilities>}
 #[tauri::command]
-pub fn init(host:App)->Init{Init{settings:host.prefs(),tools:registry(),version:env!("CARGO_PKG_VERSION").into()}}
+pub fn init(host:App)->Init{Init{media:dropkit_engine::media::engine().ok().map(|e|e.caps.clone()),settings:host.prefs(),tools:registry(),version:env!("CARGO_PKG_VERSION").into()}}
 #[tauri::command]
 pub fn save(host:App,settings:Settings)->Result<()>{
  settings.validate()?;host.check_output(settings.directory.as_deref())?;
@@ -115,4 +115,33 @@ pub fn reveal(host:App,id:String)->Result<()>{
  std::thread::spawn(move||if let Err(e)=child.wait(){tracing::warn!(kind=?e.kind(),"explorer wait failed")});
  }
  Ok(())
+}
+
+#[tauri::command]
+pub async fn configure_media(app:AppHandle,host:App<'_>,mode:String)->Result<Init>{
+ let h=host.inner().clone();
+ blocking(move||{
+ if !h.queue.active().is_empty(){return Err(Problem::new(Code::Busy,"wait for queue"))}
+ let engine=match mode.as_str(){
+ "forget"=>None,
+ "check"=>{
+ let m=h.queue.with_store(|db|db.read_config::<Option<dropkit_engine::media::Identity>>("media"))?.ok_or_else(||Problem::new(Code::EngineNotFound,"select ffmpeg.exe"))?;
+ Some(dropkit_engine::media::Engine::detect(&m.directory,Some(&m))?)
+ },
+ "choose"=>{
+ let Some(exe)=app.dialog().file().add_filter("FFmpeg",&["exe"]).blocking_pick_file() else{return Ok(())};
+ let exe=path(exe)?;
+ if !exe.file_name().is_some_and(|x|x.eq_ignore_ascii_case("ffmpeg.exe")){return Err(Problem::invalid("ffmpeg.exe"))}
+ let dir=exe.parent().ok_or_else(||Problem::invalid("media directory"))?;
+ let msg=if h.zh(){format!("允许执行此目录中的 ffmpeg.exe 和 ffprobe.exe？请确认两个文件的来源可信。\n{}",dir.display())}else{format!("Run ffmpeg.exe and ffprobe.exe from this directory? Confirm both programs are trusted.\n{}",dir.display())};
+ if !confirm(&app,msg){return Ok(())}
+ Some(dropkit_engine::media::Engine::detect(dir,None)?)
+ },
+ _=>return Err(Problem::invalid("engine configuration"))
+ };
+ h.queue.with_store(|db|db.config("media",&engine.as_ref().map(|e|&e.caps.identity)))?;
+ dropkit_engine::media::set(engine);
+ Ok(())
+ }).await?;
+ Ok(init(host))
 }

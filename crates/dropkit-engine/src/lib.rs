@@ -2,6 +2,8 @@
 pub mod control;
 pub mod error;
 pub mod images;
+pub mod media;
+mod process;
 pub mod inspect;
 pub mod model;
 pub mod paths;

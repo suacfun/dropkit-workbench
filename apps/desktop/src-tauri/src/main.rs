@@ -22,6 +22,12 @@ fn main(){
  }else{root};
  std::fs::create_dir_all(&root)?;
  let db=Store::open(&root.join("dropkit.sqlite"))?;
+ let media:Option<dropkit_engine::media::Identity>=db.read_config("media")?;
+ if let Some(m)=media{
+ match dropkit_engine::media::Engine::detect(&m.directory,Some(&m)){
+ Ok(e)=>dropkit_engine::media::set(Some(e)),Err(e)=>tracing::warn!(code=?e.code,"media needs reauthorization")
+ }
+ }
  let settings:Settings=db.read_config("settings")?;
  settings.validate()?;
  let handle=app.handle().clone();
@@ -58,7 +64,7 @@ fn main(){
  _=>{}
  }
  })
- .invoke_handler(tauri::generate_handler![commands::init,commands::pick,commands::scan,commands::save,
+ .invoke_handler(tauri::generate_handler![commands::init,commands::configure_media,commands::pick,commands::scan,commands::save,
  commands::output,commands::inspect_files,commands::preview,commands::submit,commands::retry,
  commands::active,commands::history,commands::cancel,commands::clear_history,commands::reveal,quit])
  .run(tauri::generate_context!());

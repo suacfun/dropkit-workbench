@@ -121,7 +121,17 @@ export interface Settings {
   presets: Record<string, Action>
   workflows: Plan[]
 }
+export interface Media {
+  identity: { directory: string; ffmpegHash: string; ffprobeHash: string }
+  ffmpeg: string
+  ffprobe: string
+  encoders: string[]
+  videoEncoders: string[]
+  audioFormats: string[]
+  gif: boolean
+}
 export interface Init {
+  media: Media | null
   tools: Spec[]
   settings: Settings
   version: string

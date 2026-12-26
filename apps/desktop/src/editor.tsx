@@ -1,3 +1,4 @@
+import { MediaFields } from './media'
 import { useState, useEffect, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useForm } from 'react-hook-form'
@@ -217,6 +218,8 @@ export function Fields({
   advanced: boolean
 }) {
   const change: Change = (k, v) => update((a) => ({ ...a, options: { ...a.options, [k]: v } }))
+  if ('codec' in action.options)
+    return <MediaFields action={action} change={change} advanced={advanced} />
   return <ImageFields action={action} change={change} advanced={advanced} />
 }
 function normalize(a: Action): Action {
@@ -304,7 +307,7 @@ export function Runner({
   const [busy, toggle] = useState(false)
   const first = plan.steps.find((s) => s.enabled)?.action
   const spec = init.tools.find((s) => s.id === first?.tool)
-  const compatible = !!spec && files.every((f) => f.recommended.includes(spec.id))
+  const compatible = !!spec?.available && files.every((f) => f.recommended.includes(spec.id))
   const reason = !files.length ? t('empty') : !compatible ? t('incompatible') : invalid
   async function submit(immediate: boolean) {
     if (busy || reason) return
@@ -418,9 +421,14 @@ export function Editor({ spec, action }: { spec: Spec; action: Action }) {
   const [dialog, open] = useState(false)
   const presets = useApp((s) => s.init!.settings.presets)
   const names = Object.keys(presets).filter((k) => presets[k]?.tool === spec.id)
-  const invalid = Object.entries(action.options).some(
-    ([k, v]) => v === null && ['width', 'height', 'top', 'left', 'percent'].includes(k),
-  )
+  const selected = useApp((s) => s.files)
+  const invalid =
+    (action.tool === 'audioJoin' && (selected.length < 2 || selected.length > 64)) ||
+    (Number(action.options.end) > 0 &&
+      Number(action.options.end) <= Number(action.options.start)) ||
+    Object.entries(action.options).some(
+      ([k, v]) => v === null && ['width', 'height', 'top', 'left', 'percent'].includes(k),
+    )
   return (
     <>
       <Runner

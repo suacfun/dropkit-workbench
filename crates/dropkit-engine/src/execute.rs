@@ -34,6 +34,10 @@ pub fn execute(req:&Request,ctx:&mut Control)->Result<Outcome>{
   let dest=temp.path().join(format!("step-{i}"));
   let source=&inputs[0];
   match action{
+ Action::VideoConvert(o)|Action::VideoCompress(o)|Action::VideoTrim(o)|Action::Gif(o)|Action::Extract(o)|Action::AudioConvert(o)|Action::AudioTrim(o)|Action::AudioJoin(o)|Action::Volume(o)|Action::StripAudio(o)=>{
+ let (out,warnings,data)=crate::media::engine()?.process(&inputs,&dest,action.id(),o,ctx)?;
+ inputs=vec![out];outcome.warnings.extend(warnings);outcome.data=data
+ },
    Action::Convert(o)|Action::Resize(o)|Action::Compress(o)|Action::StripImage(o)=>{
     let (output,warnings,data)=images::process(source,&dest,action.id(),o,ctx)?;
     inputs=vec![output];outcome.data=data;outcome.warnings.extend(warnings)
@@ -63,9 +67,10 @@ pub fn image_preview(path:&Path,action:&Action)->Result<serde_json::Value>{
  let temp=tempfile::tempdir()?;
  let dest:PathBuf=temp.path().join("preview");
  match action {
+ _ if !action.spec().preview=>return Err(Problem::invalid("no preview")),
  Action::Convert(o)|Action::Resize(o)|Action::Compress(o)|Action::StripImage(o)=>{
   let (p,_,data)=images::process(path,&dest,action.id(),o,&Control::default())?;
   Ok(serde_json::json!({"thumbnail":images::thumbnail(&p)?,"size":p.metadata()?.len(),"data":data}))
- }
+ },_=>Err(Problem::invalid("no preview"))
  }
 }
