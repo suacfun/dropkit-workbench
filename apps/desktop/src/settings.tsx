@@ -1,0 +1,98 @@
+import { useTranslation } from 'react-i18next'
+import { useApp, save, run, refresh } from './store'
+import { Select, Toggle, Destination } from './components'
+import { api } from './services'
+
+export function Preferences() {
+  const { t } = useTranslation()
+  const s = useApp((x) => x.init!.settings)
+  return (
+    <div className="scroll preferences">
+      <section className="panel stack">
+        <h2>{t('general')}</h2>
+        <div className="pair">
+          <Select
+            label={t('language')}
+            value={s.language}
+            options={['system', 'zh-CN', 'en-US']}
+            onChange={(language) => save({ language })}
+          />
+          <Select
+            label={t('theme')}
+            value={s.theme}
+            options={['system', 'light', 'dark']}
+            onChange={(theme) => save({ theme })}
+          />
+        </div>
+        <div className="pair">
+          <Select
+            label={t('scale')}
+            value={s.scale + '%'}
+            options={['85%', '100%', '110%', '125%', '150%']}
+            raw
+            onChange={(x) => save({ scale: parseInt(x) })}
+          />
+          <Select
+            label={t('concurrency')}
+            value={String(s.concurrency)}
+            raw
+            options={Array.from({ length: 8 }, (_, i) => String(i + 1))}
+            onChange={(x) => save({ concurrency: Number(x) })}
+          />
+        </div>
+        <Toggle text={t('compact')} checked={s.compact} onChange={(compact) => save({ compact })} />
+        <Toggle
+          text={t('notifications')}
+          checked={s.notifications}
+          onChange={(notifications) => save({ notifications })}
+        />
+      </section>
+      <section className="panel stack">
+        <h2>{t('output')}</h2>
+        <Destination
+          directory={s.directory}
+          policy={s.policy}
+          change={(directory, policy) => save({ directory, policy })}
+        />
+        <label>
+          {t('quality')} · {s.quality}
+          <input
+            type="range"
+            min="1"
+            max="100"
+            value={s.quality}
+            onChange={(e) => save({ quality: e.target.valueAsNumber })}
+          />
+        </label>
+      </section>
+      <section className="panel stack">
+        <h2>{t('privacy')}</h2>
+        <p>{t('privacyDesc')}</p>
+        <button
+          onClick={() =>
+            run(async () => {
+              if (await api.clear()) await refresh()
+            })
+          }
+        >
+          {t('clearHistory')}
+        </button>
+      </section>
+    </div>
+  )
+}
+export function Help() {
+  const { t } = useTranslation()
+  const v = useApp((s) => s.init!.version)
+  return (
+    <div className="scroll preferences">
+      <section className="panel stack">
+        <h2>DropKit · {v}</h2>
+        <p>{t('guide')}</p>
+        <p>{t('localHint')}</p>
+        <p>{t('feedback')}</p>
+        <p>{t('license')}</p>
+      </section>
+    </div>
+  )
+}

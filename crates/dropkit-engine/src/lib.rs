@@ -1,1 +1,12 @@
 //! Local file processors and the shared execution queue.
+pub mod control;
+pub mod error;
+pub mod images;
+pub mod inspect;
+pub mod model;
+pub mod paths;
+pub mod registry;
+pub use error::{Code,Problem,Result};
+pub mod execute;
+pub mod scheduler;
+pub mod storage;
