@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { IconButton, Modal, Issue } from './components'
-import { displayName, refresh, run, useApp, set } from './store'
+import { displayName, refresh, run, useApp, report } from './store'
 import { api } from './services'
 import { duration, date, bytes } from './i18n'
 import type { Task } from './types'
@@ -45,11 +45,12 @@ function Actions({ task }: { task: Task }) {
           <Square />
         </IconButton>
       )}
-      {['Cancelled', 'Failed', 'Interrupted'].includes(task.status) && (
-        <IconButton label={t('retry')} onClick={() => retry(task.id)}>
-          <RotateCcw />
-        </IconButton>
-      )}
+      {task.error?.code !== 'OutputConflict' &&
+        ['Cancelled', 'Failed', 'Interrupted'].includes(task.status) && (
+          <IconButton label={t('retry')} onClick={() => retry(task.id)}>
+            <RotateCcw />
+          </IconButton>
+        )}
       {!!task.outcome.outputFiles.length && (
         <IconButton label={t('reveal')} onClick={() => run(() => api.reveal(task.id))}>
           <FolderOpen />
@@ -60,6 +61,7 @@ function Actions({ task }: { task: Task }) {
 }
 function TaskDetails({ task: x, close }: { task: Task; close: () => void }) {
   const { t } = useTranslation()
+  const [policy, change] = useState<'number' | 'skip' | 'overwrite'>('number')
   return (
     <Modal title={t('result')} onClose={close}>
       <div className="stack">
@@ -70,7 +72,56 @@ function TaskDetails({ task: x, close }: { task: Task; close: () => void }) {
           <small>{date(x.createdAt)}</small>
           <Actions task={x} />
         </div>
-        <code>{x.batchId}</code>
+        <code>
+          {t('queueGroup')} · {x.batchId}
+        </code>
+        {x.status === 'Pending' && (
+          <label>
+            {t('priority')}
+            <select
+              value={x.request.priority}
+              onChange={(e) => {
+                const v = Number(e.target.value)
+                void run(async () => {
+                  await api.priority(x.id, v)
+                  await refresh()
+                })
+              }}
+            >
+              {[-3, 0, 3].map((v) => (
+                <option key={v} value={v}>
+                  {t(v < 0 ? 'low' : v > 0 ? 'high' : 'normal')}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {x.error?.code === 'OutputConflict' && (
+          <div className="row">
+            <select
+              aria-label={t('conflict')}
+              value={policy}
+              onChange={(e) => change(e.target.value as typeof policy)}
+            >
+              {['number', 'skip', 'overwrite'].map((k) => (
+                <option key={k} value={k}>
+                  {t(k)}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() =>
+                run(async () => {
+                  await api.retry(x.id, policy)
+                  await refresh()
+                  close()
+                })
+              }
+            >
+              {t('resolve')}
+            </button>
+          </div>
+        )}
         {!!x.error && <Issue problem={x.error} />}
         {x.outcome.warnings.map((w, i) => (
           <p className="warning" key={i}>
@@ -267,21 +318,56 @@ export function Tasks({ queue }: { queue: boolean }) {
   const { t } = useTranslation()
   const active = useApp((s) => s.active)
   const past = useApp((s) => s.history)
+  const [paused, pause] = useState(false)
+  useEffect(() => {
+    if (queue) void api.pause().then(pause, report)
+  }, [queue])
   const [q, query] = useState('')
   const [status, filter] = useState('')
   const [tool, byTool] = useState('')
-  const tasks = queue ? [...active, ...past.slice(0, 30)] : past
-  const filtered = tasks.filter(
-    (x) =>
-      (!status || x.status === status) &&
-      (!tool || x.toolId === tool) &&
-      [x.batchId, t(x.toolId), ...x.request.files, ...x.outcome.outputFiles]
-        .join(' ')
-        .toLocaleLowerCase()
-        .includes(q.toLocaleLowerCase()),
-  )
+  const registry = useApp((s) => s.init!.tools)
+  const [offset, page] = useState(0)
+  const [results, found] = useState<Task[]>([])
+  const recent = past[0]?.id
+  useEffect(() => {
+    if (queue) return
+    let live = true
+    const timer = setTimeout(() => {
+      void api.search(q, status, tool, offset).then((data) => {
+        if (live) found(data)
+      }, report)
+    }, 160)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [q, status, tool, offset, queue, recent])
+  const tasks = queue ? [...active, ...past.slice(0, 30)] : results.slice(0, 100)
+  const filtered = !queue
+    ? tasks
+    : tasks.filter(
+        (x) =>
+          (!status || x.status === status) &&
+          (!tool || x.toolId === tool) &&
+          [x.batchId, t(x.toolId), ...x.request.files, ...x.outcome.outputFiles]
+            .join(' ')
+            .toLocaleLowerCase()
+            .includes(q.toLocaleLowerCase()),
+      )
   return (
     <div className="scroll">
+      {queue && (
+        <div className="row between mb-3">
+          <small>
+            {paused
+              ? t('paused')
+              : t('running', { count: active.filter((x) => x.status === 'Running').length })}
+          </small>
+          <button onClick={() => run(async () => pause(await api.pause(!paused)))}>
+            {t(paused ? 'resumeQueue' : 'pauseQueue')}
+          </button>
+        </div>
+      )}
       <div className="row filters">
         <label className="search grow">
           <Search />
@@ -290,10 +376,20 @@ export function Tasks({ queue }: { queue: boolean }) {
             placeholder={t('search')}
             aria-label={t('search')}
             value={q}
-            onChange={(e) => query(e.target.value)}
+            onChange={(e) => {
+              page(0)
+              query(e.target.value)
+            }}
           />
         </label>
-        <select aria-label={t('status')} value={status} onChange={(e) => filter(e.target.value)}>
+        <select
+          aria-label={t('status')}
+          value={status}
+          onChange={(e) => {
+            page(0)
+            filter(e.target.value)
+          }}
+        >
           <option value="">{t('status')}</option>
           {[
             'Pending',
@@ -310,9 +406,16 @@ export function Tasks({ queue }: { queue: boolean }) {
             </option>
           ))}
         </select>
-        <select aria-label={t('tool')} value={tool} onChange={(e) => byTool(e.target.value)}>
+        <select
+          aria-label={t('tool')}
+          value={tool}
+          onChange={(e) => {
+            page(0)
+            byTool(e.target.value)
+          }}
+        >
           <option value="">{t('tool')}</option>
-          {[...new Set(tasks.map((x) => x.toolId))].map((s) => (
+          {[...new Set([...registry.map((x) => x.id), 'workflow'])].map((s) => (
             <option key={s} value={s}>
               {t(s)}
             </option>
@@ -335,17 +438,16 @@ export function Tasks({ queue }: { queue: boolean }) {
       ) : (
         <TaskList tasks={filtered} queue={queue} />
       )}
-      {!queue && past.length >= 100 && (
-        <button
-          onClick={() =>
-            run(async () => {
-              const next = await api.history(past.length)
-              set({ history: [...past, ...next] })
-            })
-          }
-        >
-          {t('more')}
-        </button>
+      {!queue && (offset > 0 || results.length > 100) && (
+        <div className="row">
+          <button disabled={offset === 0} onClick={() => page(offset - 100)}>
+            {t('previous')}
+          </button>
+          <span>{offset / 100 + 1}</span>
+          <button disabled={results.length <= 100} onClick={() => page(offset + 100)}>
+            {t('next')}
+          </button>
+        </div>
       )}
     </div>
   )

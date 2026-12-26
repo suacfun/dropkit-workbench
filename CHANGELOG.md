@@ -15,3 +15,7 @@
 ### PDF and files
 
 - Added page editing, privacy-safe password entry, duplicate reports, staged rename, classification and checksum manifests.
+
+### Scheduling
+
+- Added crash cleanup, priority editing, dispatch pause, searchable SQLite history, redacted diagnostics and contention tests.

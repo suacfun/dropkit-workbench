@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Engines } from './media'
 import { useTranslation } from 'react-i18next'
 import { useApp, save, run, refresh } from './store'
@@ -5,6 +6,7 @@ import { Select, Toggle, Destination } from './components'
 import { api } from './services'
 
 export function Preferences() {
+  const [saved, mark] = useState(false)
   const { t } = useTranslation()
   const s = useApp((x) => x.init!.settings)
   return (
@@ -79,6 +81,20 @@ export function Preferences() {
         >
           {t('clearHistory')}
         </button>
+        <p>{t('diagnosticsHint')}</p>
+        <div className="row">
+          <button
+            onClick={() =>
+              run(async () => {
+                mark(false)
+                mark(await api.diagnostics())
+              })
+            }
+          >
+            {t('diagnostics')}
+          </button>
+          {saved && <span role="status">{t('exported')}</span>}
+        </div>
       </section>
     </div>
   )

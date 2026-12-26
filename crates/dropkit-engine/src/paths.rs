@@ -151,3 +151,30 @@ mod tests{
  assert_eq!(fs::read(src).unwrap(),b"a")
  }
 }
+
+/// Recover only private, flat stage files tied to an interrupted task. Never recurse.
+pub fn recover_stage(task:&crate::model::Task)->Result<()>{
+ let Ok(id)=uuid::Uuid::parse_str(&task.id) else{return Ok(())};
+ let Some(first)=task.request.files.first() else{return Ok(())};
+ let Some(parent)=first.parent() else{return Ok(())};
+ let root=task.request.directory.clone().unwrap_or_else(||parent.join("DropKit"));
+ let stage=root.join(format!(".dropkit-{id}"));
+ if !stage.try_exists()?{return Ok(())}
+ validate_path(&stage)?;
+ let marker=stage.join("owner");
+ validate_path(&marker)?;
+ if marker.metadata()?.len()!=36||fs::read_to_string(&marker)?!=task.id{return Err(Problem::new(Code::Unauthorized,"stage ownership"))}
+ let mut entries=Vec::new();
+ for entry in stage.read_dir()?{
+  let entry=entry?;
+  if entry.path()==marker{continue}
+  let name=entry.file_name().to_string_lossy().into_owned();
+  if !name.starts_with("step-")||!name[5..].chars().all(|c|c.is_ascii_alphanumeric()||c=='.')||!entry.file_type()?.is_file(){
+   return Err(Problem::new(Code::Unauthorized,"unknown stage item"))
+  }
+  validate_path(&entry.path())?;
+  entries.push(entry.path());
+ }
+ for entry in entries{fs::remove_file(entry)?}
+ fs::remove_file(marker)?;fs::remove_dir(stage)?;Ok(())
+}

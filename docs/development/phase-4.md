@@ -1,0 +1,9 @@
+# Phase 4 • Scheduling and recovery
+
+Reviewed scheduler.rs, control.rs, storage.rs, execute.rs, paths.rs and tasks.tsx. Baseline after Phase 3 passed 20 Rust tests (including opted-in FFmpeg), 4 Vitest tests and the two desktop scenarios.
+
+Added dispatch pause and pending priority updates, protected all batch sources against overwrite, snapshot file metadata at submission, and checked stamps before processing and publication. SQLite provides paginated history queries, completion counts, favorites, presets and redacted diagnostics with no personal paths. Real stage notifications are throttled. Host shows a close confirmation while tasks are active. Interrupted history is distinct from a retry. Cleanup checks a private task marker and never recursively deletes an arbitrary directory.
+
+On the baseline i7-13620H, cargo test -p dropkit-engine --test scheduling -- --nocapture --test-threads 1 processed 8 concurrent requests for a 600×600 generated RGB PNG in 1064 ms in the test profile, peak 2 running workers. A worker process exited during an actual encode. On reopen all three tasks were interrupted, the owned stage was removed and an unrelated file survived. Cancellation, priority, four concurrent missing files, a successful retry with a new ID, modified input, shutdown, sanitized diagnostics, space checks and OS error 112 passed. No disk was deliberately filled.
+
+Ran npm run check, npm test, npm run build, cargo test --workspace --locked -- --include-ignored, cargo build -p dropkit --features custom-protocol and npm run e2e. 24 Rust tests, 4 UI tests and 2 real WebView2 tests passed. Vite warned about the main chunk size. Long individual image and PDF codec calls cannot be preempted until a cancellation checkpoint. File copying and rename journals have separate recovery limitations. Next, versioned workflow serialization and validation.

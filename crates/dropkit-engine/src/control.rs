@@ -6,11 +6,14 @@ type Listener = dyn Fn(usize,&str,Option<f64>)+Send+Sync;
 #[derive(Clone)]
 pub struct Control {
  state:Arc<AtomicU8>,listener:Arc<Listener>,pub step:usize,pub secrets:Arc<Secrets>,
+ pub(crate) protected:Arc<Vec<std::path::PathBuf>>,
+ pub(crate) stamps:Arc<Vec<Result<crate::paths::Stamp>>>,
+ pub(crate) id:Option<String>,
 }
 impl Default for Control {fn default()->Self{Self::new(|_,_,_|{})}}
 impl Control {
  pub fn new(f:impl Fn(usize,&str,Option<f64>)+Send+Sync+'static)->Self {
- Self{state:Arc::default(),listener:Arc::new(f),step:0,secrets:Arc::default()}
+ Self{state:Arc::default(),listener:Arc::new(f),step:0,secrets:Arc::default(),protected:Arc::default(),stamps:Arc::default(),id:None}
  }
  pub fn password(&self,p:&std::path::Path)->Option<&str>{self.secrets.get(p).map(|s|s.as_str())}
  pub fn cancel(&self)->bool{self.state.compare_exchange(0,1,Ordering::SeqCst,Ordering::SeqCst).is_ok()}

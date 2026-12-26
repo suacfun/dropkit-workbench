@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { Settings, Task, Init, Selection, Action, Preview, Request } from './types'
 export const api = {
+  pause: (paused?: boolean) => invoke<boolean>('pause_queue', { paused }),
   configure: (mode: 'check' | 'choose' | 'forget') => invoke<Init>('configure_media', { mode }),
   init: () => invoke<Init>('init'),
   save: (settings: Settings) => invoke<void>('save', { settings }),
@@ -15,7 +16,12 @@ export const api = {
   active: () => invoke<Task[]>('active'),
   history: (offset = 0, count = 100) => invoke<Task[]>('history', { offset, count }),
   cancel: (id: string, batch = false) => invoke<number>('cancel', { id, batch }),
-  retry: (id: string) => invoke<string>('retry', { id }),
+  retry: (id: string, policy?: Request['policy']) => invoke<string>('retry', { id, policy }),
+  search: (text: string, status: string, tool: string, offset: number) =>
+    invoke<Task[]>('search', { text, status, tool, offset }),
+  usage: () => invoke<Record<string, number>>('usage'),
+  diagnostics: () => invoke<boolean>('diagnostics'),
+  priority: (id: string, value: number) => invoke<void>('priority', { id, value }),
   clear: () => invoke<boolean>('clear_history'),
   reveal: (id: string) => invoke<void>('reveal', { id }),
   quit: () => invoke<void>('quit'),

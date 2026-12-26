@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 type Notify= dyn Fn(Option<Status>)+Send+Sync;
 struct Slot {task:Task,control:Control,last:Option<Instant>}
-struct State {store:Store,slots:VecDeque<Slot>,limit:usize,closing:bool,storage_error:Option<Problem>}
+struct State {store:Store,slots:VecDeque<Slot>,limit:usize,paused:bool,closing:bool,storage_error:Option<Problem>}
 #[derive(Clone)]
 pub struct Scheduler{state:Arc<Mutex<State>>,notify:Arc<Notify>,rt:tokio::runtime::Handle}
 
@@ -24,7 +24,7 @@ fn free_mb()->u64{2048}
 impl State{
  fn pick(&self)->Option<usize>{
  let running=self.slots.iter().filter(|s|!s.task.status.done()&&s.task.status!=Status::Pending).collect::<Vec<_>>();
- if self.closing||self.storage_error.is_some()||running.len()>=self.limit{return None}
+ if self.paused||self.closing||self.storage_error.is_some()||running.len()>=self.limit{return None}
  let cpu=running.iter().filter(|s|s.task.resources.cpu).count();
  let external=running.iter().filter(|s|s.task.resources.external).count();
  let reserved:u64=running.iter().map(|s|s.task.resources.memory_mb as u64).sum();
@@ -43,12 +43,14 @@ impl State{
 
 impl Scheduler{
  pub fn new(store:Store,limit:usize,notify:impl Fn(Option<Status>)+Send+Sync+'static)->Self{
- Self{state:Arc::new(Mutex::new(State{store,slots:VecDeque::new(),limit:limit.clamp(1,8),closing:false,storage_error:None})),notify:Arc::new(notify),rt:tokio::runtime::Handle::current()}
+ Self{state:Arc::new(Mutex::new(State{store,slots:VecDeque::new(),limit:limit.clamp(1,8),paused:false,closing:false,storage_error:None})),notify:Arc::new(notify),rt:tokio::runtime::Handle::current()}
  }
  fn lock(&self)->MutexGuard<'_,State>{self.state.lock().unwrap_or_else(|p|p.into_inner())}
  pub fn with_store<T>(&self,f:impl FnOnce(&Store)->Result<T>)->Result<T>{f(&self.lock().store)}
  pub fn active(&self)->Vec<Task>{self.lock().slots.iter().map(|s|s.task.clone()).collect()}
  pub fn storage_error(&self)->Option<Problem>{self.lock().storage_error.clone()}
+ pub fn paused(&self)->bool{self.lock().paused}
+ pub fn pause(&self,paused:bool){self.lock().paused=paused;(self.notify)(None);if !paused{self.dispatch()}}
  pub fn set_limit(&self,n:usize)->Result<()>{
  if !(1..=8).contains(&n){return Err(Problem::invalid("concurrency 1–8"))}
  self.lock().limit=n;self.dispatch();Ok(())
@@ -63,10 +65,14 @@ impl Scheduler{
  let id=if req.plan.active().count()==1{spec.id}else{"workflow"};
  let batch_id=Uuid::new_v4().to_string();let mut prototype=req;
  let files=std::mem::take(&mut prototype.files);
+ let protected=Arc::new(files.clone());
  let selections=if spec.group{vec![files]}else{files.into_iter().map(|p|vec![p]).collect()};
  if serde_json::to_vec(&prototype)?.len().saturating_mul(selections.len())>32*1024*1024{return Err(Problem::limit("batch parameters"))}
+ let mut stamps=Vec::with_capacity(selections.len());
  let tasks=selections.into_iter().map(|files|{
- let input_bytes=files.iter().filter_map(|p|p.metadata().ok()).map(|m|m.len()).sum();
+ let baseline=files.iter().map(|p|crate::paths::Stamp::read(p)).collect::<Vec<_>>();
+ let input_bytes=baseline.iter().filter_map(|s|s.as_ref().ok()).map(|m|m.bytes()).sum();
+ stamps.push(Arc::new(baseline));
  Task{id:Uuid::new_v4().to_string(),batch_id:batch_id.clone(),tool_id:id.into(),
  request:Request{files,..prototype.clone()},status:Status::Pending,progress:None,stage:"pending".into(),step:0,created_at:now(),
  started_at:None,finished_at:None,error:None,outcome:Outcome::default(),input_bytes,resources,retry_of:retry_of.clone()}
@@ -76,7 +82,7 @@ impl Scheduler{
  if s.closing||s.slots.len()+tasks.len()>5000{return Err(Problem::new(Code::Busy,"queue capacity"))}
  if let Some(e)=&s.storage_error{return Err(e.clone())}
  s.store.save_many(&tasks)?;
- for t in tasks{
+ for (t,baseline) in tasks.into_iter().zip(stamps){
  let weak=Arc::downgrade(&self.state);let id=t.id.clone();let notify=self.notify.clone();
  let mut control=Control::new(move|step,stage,ratio|{
  if let Some(state)=weak.upgrade(){
@@ -90,7 +96,7 @@ impl Scheduler{
  }
  }
  });
- control.secrets=secrets.clone();s.slots.push_back(Slot{task:t,control,last:None});
+ control.secrets=secrets.clone();control.protected=protected.clone();control.stamps=baseline;control.id=Some(t.id.clone());s.slots.push_back(Slot{task:t,control,last:None});
  }
  }
  (self.notify)(None);self.dispatch();Ok(batch_id)
@@ -148,8 +154,20 @@ impl Scheduler{
  if pending{t.transition(Status::Cancelled)?}
  cancelled.push(t.clone());
  }
- if !cancelled.is_empty(){s.store.save_many(&cancelled)?;s.slots.retain(|t|!t.task.status.done())}
+ if !cancelled.is_empty(){
+ if let Err(e)=s.store.save_many(&cancelled){s.storage_error=Some(e.clone());return Err(e)}
+ s.slots.retain(|t|!t.task.status.done())
+ }
  drop(s);(self.notify)(None);Ok(n)
+ }
+ pub fn set_priority(&self,id:&str,priority:i8)->Result<()>{
+ if !(-5..=5).contains(&priority){return Err(Problem::invalid("priority"))}
+ let mut s=self.lock();
+ let i=s.slots.iter().position(|x|x.task.id==id&&x.task.status==Status::Pending).ok_or_else(||Problem::new(Code::Busy,"task already started"))?;
+ let old=s.slots[i].task.request.priority;
+ s.slots[i].task.request.priority=priority;
+ if let Err(e)=s.persist(i){s.slots[i].task.request.priority=old;return Err(e)}
+ drop(s);(self.notify)(None);self.dispatch();Ok(())
  }
  pub fn shutdown(&self)->Result<()>{
  let mut s=self.lock();s.closing=true;

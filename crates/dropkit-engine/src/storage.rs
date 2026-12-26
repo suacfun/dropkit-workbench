@@ -22,6 +22,7 @@ impl Store{
  let mut db=Self(c);
  let mut interrupted=db.read("SELECT snapshot FROM tasks WHERE terminal=0")?;
  for task in &mut interrupted{
+ if crate::paths::recover_stage(task).is_err(){task.outcome.warnings.push("cleanup".into())}
  task.transition(Status::Interrupted)?;
  task.error=Some(Problem::new(Code::Interrupted,"previous session ended before completion"));
  }
@@ -48,6 +49,28 @@ impl Store{
  let mut stmt=self.0.prepare("SELECT snapshot FROM tasks WHERE terminal=1 ORDER BY created DESC,rowid DESC LIMIT ?1 OFFSET ?2")?;
  let rows=stmt.query_map(params![count.min(500),offset],|r|r.get::<_,String>(0))?;
  rows.map(|r|Ok(serde_json::from_str(&r?)?)).collect()
+ }
+ pub fn search(&self,text:&str,status:&str,tool:&str,offset:u32)->Result<Vec<Task>>{
+ if text.len()>1024||status.len()>40||tool.len()>60{return Err(Problem::invalid("search"))}
+ let mut stmt=self.0.prepare("SELECT snapshot FROM tasks WHERE terminal=1
+ AND (?1='' OR json_extract(snapshot,'$.status')=?1)
+ AND (?2='' OR json_extract(snapshot,'$.toolId')=?2)
+ AND (?3='' OR instr(lower(snapshot),lower(?3))>0)
+ ORDER BY created DESC,rowid DESC LIMIT 101 OFFSET ?4")?;
+ let rows=stmt.query_map(params![status,tool,text.replace('\\',"\\\\"),offset],|r|r.get::<_,String>(0))?;
+ rows.map(|r|Ok(serde_json::from_str(&r?)?)).collect()
+ }
+ pub fn usage(&self)->Result<std::collections::BTreeMap<String,u32>>{
+ let mut stmt=self.0.prepare("SELECT json_extract(snapshot,'$.toolId'),count(*) FROM tasks WHERE terminal=1 AND json_extract(snapshot,'$.status')='Completed' AND json_array_length(json_extract(snapshot,'$.outcome.outputFiles'))>=0 GROUP BY 1")?;
+ let rows=stmt.query_map([],|r|Ok((r.get(0)?,r.get(1)?)))?;
+ Ok(rows.collect::<rusqlite::Result<_>>()?)
+ }
+ pub fn diagnostics(&self)->Result<serde_json::Value>{
+ let rows=self.history(0,100)?.into_iter().map(|t|serde_json::json!({
+ "status":t.status,"stage":t.stage,"tool":t.tool_id,"steps":t.request.plan.steps.len(),
+ "code":t.error.map(|e|e.code),"elapsedMs":t.started_at.zip(t.finished_at).map(|(a,b)|b.saturating_sub(a))
+ })).collect::<Vec<_>>();
+ Ok(serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"arch":std::env::consts::ARCH,"tasks":rows}))
  }
  pub fn clear(&self)->Result<()>{
  self.0.execute("DELETE FROM tasks WHERE terminal=1",[])?;

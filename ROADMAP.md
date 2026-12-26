@@ -15,3 +15,5 @@ Track concrete coverage, caveats and measurements in docs/development. A locally
 The image and media milestones have working Windows builds and test evidence in docs/development. Media engines stay external.
 
 Document and file tools are implemented with known limits in docs/development/phase-3.md.
+
+Scheduling and recovery have regression coverage. See docs/development/phase-4.md.

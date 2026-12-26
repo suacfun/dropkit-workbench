@@ -205,7 +205,8 @@ export function Workspace({ page }: { page: Page }) {
   const history = useApp((s) => s.history)
   const hover = useApp((s) => s.hover)
   const home = page === 'home'
-  const count = (id: string) => history.filter((t) => t.toolId === id).length
+  const usage = useApp((s) => s.usage)
+  const count = (id: string) => usage[id] ?? 0
   const list = home
     ? files.length
       ? tools.filter((s) => files.every((f) => f.recommended.includes(s.id)))

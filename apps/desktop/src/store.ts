@@ -4,6 +4,7 @@ import type { FileInfo, Page, Init, Problem, Task, Settings, Action, Spec, Plan 
 import { z } from 'zod'
 
 interface State {
+  usage: Record<string, number>
   page: Page
   init?: Init
   files: FileInfo[]
@@ -17,6 +18,7 @@ interface State {
   hover: boolean
 }
 export const useApp = create<State>(() => ({
+  usage: {},
   page: 'home',
   files: [],
   folders: [],
@@ -44,15 +46,16 @@ export async function run(fn: () => Promise<unknown>) {
     report(e)
   }
 }
-let refreshId = 0
+let refreshId = 0,
+  historyId = 0
 export async function refresh(history = true) {
   const id = ++refreshId
+  const hid = history ? ++historyId : historyId
   const active = await api.active()
-  if (id !== refreshId) return
-  set({ active })
+  if (id === refreshId) set({ active })
   if (history) {
-    const tasks = await api.history(0, Math.max(get().history.length, 100))
-    if (id === refreshId) set({ history: tasks })
+    const [tasks, usage] = await Promise.all([api.history(0, 100), api.usage()])
+    if (hid === historyId) set({ history: tasks, usage })
   }
 }
 export function navigate(page: Page) {

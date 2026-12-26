@@ -14,9 +14,13 @@ pub fn execute(req:&Request,ctx:&mut Control)->Result<Outcome>{
  let first=&req.files[0];
  let mut stamps=Vec::new();
  let spec=req.plan.first()?.spec();
- for path in &req.files{
+ for (n,path) in req.files.iter().enumerate(){
   ctx.check()?;
-  stamps.push(Stamp::read(path)?);
+  let current=Stamp::read(path)?;
+  if let Some(baseline)=ctx.stamps.get(n){
+    if &current!=baseline.as_ref().map_err(Clone::clone)?{return Err(Problem::new(Code::Changed,"input changed while waiting"))}
+  }
+  stamps.push(current);
   if spec.engine=="files"{continue}
   let info=inspect::identify(path)?;
   if let Some(e)=info.problem{return Err(e)}
@@ -29,7 +33,10 @@ pub fn execute(req:&Request,ctx:&mut Control)->Result<Outcome>{
  }
  let root=paths::output_root(first,req.directory.as_deref())?;
  paths::check_space(4096,fs2::available_space(&root)?)?;
- let temp=tempfile::Builder::new().prefix(".dropkit-").tempdir_in(&root)?;
+ let stage_id=ctx.id.clone().unwrap_or_else(||uuid::Uuid::new_v4().to_string());
+ let temp=tempfile::Builder::new().prefix(&format!(".dropkit-{stage_id}")).rand_bytes(0).tempdir_in(&root)?;
+ std::fs::write(temp.path().join("owner"),stage_id)?;
+ let protected=if ctx.protected.is_empty(){&req.files}else{ctx.protected.as_ref()};
  let mut inputs=req.files.clone();let mut outcome=Outcome::default();
  let mut stem=first.file_stem().unwrap_or_default().to_string_lossy().to_string();
  stem.push_str(&req.suffix);
@@ -64,9 +71,14 @@ pub fn execute(req:&Request,ctx:&mut Control)->Result<Outcome>{
   if !p.starts_with(temp.path())||!p.is_file()||p.metadata()?.len()==0{return Err(Problem::new(Code::CorruptedFile,"empty output"))}
   planned.push((p,name,p.metadata()?.len()))
  }
+ if planned.len()>1 && req.policy==crate::model::Policy::Ask&&planned.iter().any(|(_,name,_)|root.join(name).exists()){
+ return Err(Problem::new(Code::OutputConflict,"existing output"))
+ }
  ctx.commit()?;
  for (temp_path,name,size) in planned{
-  if let Some(dst)=paths::publish(temp_path,&root,&name,req.policy,&req.files)?{
+  let published=paths::publish(temp_path,&root,&name,req.policy,protected);
+  if let Err(ref e)=published && !outcome.output_files.is_empty(){return Err(Problem::new(Code::PartialCommit,format!("{} published, {:?}",outcome.output_files.len(),e.code)))}
+  if let Some(dst)=published?{
   outcome.output_bytes+=size;outcome.output_files.push(dst)
   }else{outcome.warnings.push("skipped".into())}
  }

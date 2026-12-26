@@ -77,10 +77,11 @@ pub async fn submit(app:AppHandle,host:App<'_>,request:Request,passwords:Option<
  let h=host.inner().clone();blocking(move||h.submit(&app,request,None,secrets)).await
 }
 #[tauri::command]
-pub async fn retry(app:AppHandle,host:App<'_>,id:String)->Result<String>{
+pub async fn retry(app:AppHandle,host:App<'_>,id:String,policy:Option<dropkit_engine::model::Policy>)->Result<String>{
  let h=host.inner().clone();
  blocking(move||{
- let t=h.queue.with_store(|db|db.get(&id))?;
+ let mut t=h.queue.with_store(|db|db.get(&id))?;
+ if let Some(p)=policy{t.request.policy=p}
  if !matches!(t.status,Status::Failed|Status::Cancelled|Status::Interrupted){return Err(Problem::invalid("retry state"))}
  if t.request.files.iter().any(|p|h.check(p).is_err())||h.check_output(t.request.directory.as_deref()).is_err(){
  let file=t.request.files[0].display();
@@ -156,4 +157,41 @@ pub async fn mapping(host:App<'_>,request:Request)->Result<Vec<dropkit_engine::f
  host.check_output(request.directory.as_deref())?;
  for p in &request.files{host.check(p)?;}
  blocking(move||dropkit_engine::files::preview(&request)).await
+}
+#[tauri::command]
+pub async fn search(host:App<'_>,text:String,status:String,tool:String,offset:u32)->Result<Vec<Task>>{
+ let q=host.queue.clone();
+ blocking(move||q.with_store(|db|db.search(&text,&status,&tool,offset))).await
+}
+#[tauri::command]
+pub async fn usage(host:App<'_>)->Result<std::collections::BTreeMap<String,u32>>{
+ let q=host.queue.clone();
+ blocking(move||q.with_store(|db|db.usage())).await
+}
+#[tauri::command]
+pub async fn diagnostics(app:AppHandle,host:App<'_>)->Result<bool>{
+ let q=host.queue.clone();
+ blocking(move||{
+ let Some(chosen)=app.dialog().file().add_filter("JSON",&["json"]).set_file_name("dropkit-diagnostics.json").blocking_save_file() else{return Ok(false)};
+ let p=path(chosen)?;let data=q.with_store(|db|db.diagnostics())?;
+ crate::commands::write_json(&p,&data)?;Ok(true)
+ }).await
+}
+fn write_json(p:&std::path::Path,data:&impl Serialize)->Result<()>{
+ use std::io::Write;
+ let parent=p.parent().ok_or_else(||Problem::invalid("JSON destination"))?;
+ paths::validate_path(parent)?;
+ if p.extension().is_none_or(|ext|!ext.eq_ignore_ascii_case("json")){return Err(Problem::invalid(".json required"))}
+ let mut f=tempfile::NamedTempFile::new_in(parent)?;
+ f.write_all(&serde_json::to_vec_pretty(data)?)?;
+ f.as_file().sync_all()?;
+ f.persist_noclobber(p).map_err(|e|Problem::from(e.error))?;Ok(())
+}
+#[tauri::command]
+pub fn priority(host:App,id:String,value:i8)->Result<()>{host.queue.set_priority(&id,value)}
+
+#[tauri::command]
+pub fn pause_queue(host:App,paused:Option<bool>)->bool{
+ if let Some(value)=paused{host.queue.pause(value)}
+ host.queue.paused()
 }
