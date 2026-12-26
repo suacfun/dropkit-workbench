@@ -1,3 +1,4 @@
+import { Changes, FileFields, PdfFields, pageList, useMapping } from './documents'
 import { MediaFields } from './media'
 import { useState, useEffect, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -218,6 +219,9 @@ export function Fields({
   advanced: boolean
 }) {
   const change: Change = (k, v) => update((a) => ({ ...a, options: { ...a.options, [k]: v } }))
+  if ('algorithm' in action.options)
+    return <FileFields action={action} change={change} advanced={advanced} />
+  if ('degrees' in action.options) return <PdfFields action={action} change={change} />
   if ('codec' in action.options)
     return <MediaFields action={action} change={change} advanced={advanced} />
   return <ImageFields action={action} change={change} advanced={advanced} />
@@ -308,19 +312,42 @@ export function Runner({
   const first = plan.steps.find((s) => s.enabled)?.action
   const spec = init.tools.find((s) => s.id === first?.tool)
   const compatible = !!spec?.available && files.every((f) => f.recommended.includes(spec.id))
-  const reason = !files.length ? t('empty') : !compatible ? t('incompatible') : invalid
+  const [passwords, unlock] = useState<Record<string, string>>({})
+  const locked = spec?.category === 'pdf' ? files.filter((f) => f.properties?.locked) : []
+  const inPlace = first?.tool === 'rename' && !!first.options.inPlace
+  const map = first?.tool === 'rename' || first?.tool === 'classify'
+  const readOnly =
+    first?.tool === 'duplicates' || (first?.tool === 'checksum' && !first.options.export)
+  const isFileTool = spec?.category === 'files'
+  const request = {
+    plan: { ...plan, steps: plan.steps.map((s) => ({ ...s, action: normalize(s.action) })) },
+    files: files.map((f) => f.path),
+    directory: inPlace || readOnly ? null : dir,
+    policy: inPlace || readOnly ? ('number' as const) : policy,
+    suffix: isFileTool ? '' : suffix,
+    priority: priority === 'normal' ? 0 : priority === 'high' ? 3 : -3,
+  }
+  const mapping = useMapping(map && compatible && files.length ? request : undefined)
+  const reason = !files.length
+    ? t('empty')
+    : !compatible
+      ? t('incompatible')
+      : (invalid ??
+        (locked.some((f) => !passwords[f.path])
+          ? t('Encrypted')
+          : mapping?.err
+            ? t(mapping.err.code)
+            : mapping && !mapping.rows
+              ? t('loading')
+              : inPlace && mapping?.rows?.every((m) => m.source === m.target)
+                ? t('unchanged')
+                : ''))
   async function submit(immediate: boolean) {
     if (busy || reason) return
     toggle(true)
     try {
-      await api.submit({
-        plan: { ...plan, steps: plan.steps.map((s) => ({ ...s, action: normalize(s.action) })) },
-        files: files.map((f) => f.path),
-        directory: dir,
-        policy,
-        suffix,
-        priority: priority === 'normal' ? 0 : priority === 'high' ? 3 : -3,
-      })
+      await api.submit(request, Object.fromEntries(locked.map((f) => [f.path, passwords[f.path]!])))
+      unlock({})
       await refresh()
       if (immediate) navigate('queue')
     } finally {
@@ -339,25 +366,45 @@ export function Runner({
       <div className="scroll">
         <Inputs reorder={spec?.group} />
         <div className="columns">
-          <section className="panel stack">{children}</section>
+          <section className="panel stack">
+            {children}
+            {locked.map((f) => (
+              <label key={f.path}>
+                {t('password')} · {f.name}
+                <input
+                  type="password"
+                  maxLength={128}
+                  autoComplete="off"
+                  value={passwords[f.path] ?? ''}
+                  onChange={(e) => unlock({ ...passwords, [f.path]: e.target.value })}
+                />
+              </label>
+            ))}
+          </section>
           <section className="panel stack">
             <h2>{t('output')}</h2>
             {first && spec?.preview && compatible && files.length > 0 && (
               <ImagePreview key={JSON.stringify(first) + files[0]?.path} action={first} />
             )}
-            <Destination
-              directory={dir}
-              policy={policy}
-              change={(d, p) => {
-                directory(d)
-                conflict(p)
-              }}
-            />
+            {readOnly && <p>{t('readOnly')}</p>}
+            {!readOnly && !inPlace && (
+              <Destination
+                directory={dir}
+                policy={policy}
+                change={(d, p) => {
+                  directory(d)
+                  conflict(p)
+                }}
+              />
+            )}
+            <Changes state={mapping} />
             <div className="pair">
-              <label>
-                {t('suffix')}
-                <input maxLength={60} value={suffix} onChange={(e) => rename(e.target.value)} />
-              </label>
+              {!isFileTool && (
+                <label>
+                  {t('suffix')}
+                  <input maxLength={60} value={suffix} onChange={(e) => rename(e.target.value)} />
+                </label>
+              )}
               <Select
                 label={t('priority')}
                 value={priority}
@@ -423,6 +470,17 @@ export function Editor({ spec, action }: { spec: Spec; action: Action }) {
   const names = Object.keys(presets).filter((k) => presets[k]?.tool === spec.id)
   const selected = useApp((s) => s.files)
   const invalid =
+    (action.tool === 'pdfMerge' && (selected.length < 2 || selected.length > 128)) ||
+    (spec.category === 'pdf' &&
+      selected.some((f) => {
+        const n = Number(f.properties?.pages ?? 0)
+        const seq = pageList(String(action.options.pages), n)
+        return (
+          (f.properties?.encrypted && !action.options.plainOutput) ||
+          (f.properties?.signed && !action.options.acceptSignature) ||
+          (n > 0 && (!seq.length || (action.tool === 'pdfReorder' && seq.length !== n)))
+        )
+      })) ||
     (action.tool === 'audioJoin' && (selected.length < 2 || selected.length > 64)) ||
     (Number(action.options.end) > 0 &&
       Number(action.options.end) <= Number(action.options.start)) ||

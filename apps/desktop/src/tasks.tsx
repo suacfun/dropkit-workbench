@@ -1,3 +1,4 @@
+import { ResultData } from './documents'
 import { useState, useEffect, useRef } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
@@ -101,7 +102,7 @@ function TaskDetails({ task: x, close }: { task: Task; close: () => void }) {
               </li>
             ))}
         </ol>
-        {x.outcome.data && <pre>{JSON.stringify(x.outcome.data, null, 2)}</pre>}
+        <ResultData task={x} />
       </div>
     </Modal>
   )

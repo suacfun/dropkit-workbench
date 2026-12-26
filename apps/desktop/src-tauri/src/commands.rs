@@ -68,8 +68,13 @@ pub async fn preview(host:App<'_>,path:PathBuf,action:Option<Action>)->Result<se
  }).await
 }
 #[tauri::command]
-pub async fn submit(app:AppHandle,host:App<'_>,request:Request)->Result<String>{
- let h=host.inner().clone();blocking(move||h.submit(&app,request,None)).await
+pub async fn submit(app:AppHandle,host:App<'_>,request:Request,passwords:Option<std::collections::HashMap<PathBuf,String>>)->Result<String>{
+ let mut secrets=dropkit_engine::control::Secrets::new();
+ for (p,password) in passwords.unwrap_or_default(){
+ if password.len()>512||!request.files.contains(&p){return Err(Problem::invalid("password entry"))}
+ secrets.insert(p,password.into());
+ }
+ let h=host.inner().clone();blocking(move||h.submit(&app,request,None,secrets)).await
 }
 #[tauri::command]
 pub async fn retry(app:AppHandle,host:App<'_>,id:String)->Result<String>{
@@ -82,7 +87,7 @@ pub async fn retry(app:AppHandle,host:App<'_>,id:String)->Result<String>{
  if !confirm(&app,if h.zh(){format!("重新授权历史任务的输入和输出？\n{file} … ({})",t.request.files.len())}else{format!("Allow this task to access its original files and destination again?\n{file} … ({})",t.request.files.len())}){return Err(Problem::new(Code::Cancelled,"retry declined"))}
  h.grant(t.request.files.clone())?;if let Some(p)=&t.request.directory{h.grants().outputs.insert(p.clone());}
  }
- h.submit(&app,t.request,Some(t.id))
+ h.submit(&app,t.request,Some(t.id),Default::default())
  }).await
 }
 #[tauri::command]
@@ -144,4 +149,11 @@ pub async fn configure_media(app:AppHandle,host:App<'_>,mode:String)->Result<Ini
  Ok(())
  }).await?;
  Ok(init(host))
+}
+
+#[tauri::command]
+pub async fn mapping(host:App<'_>,request:Request)->Result<Vec<dropkit_engine::files::Mapping>>{
+ host.check_output(request.directory.as_deref())?;
+ for p in &request.files{host.check(p)?;}
+ blocking(move||dropkit_engine::files::preview(&request)).await
 }

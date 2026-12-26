@@ -9,7 +9,9 @@ export const api = {
   output: () => invoke<string | null>('output'),
   inspect: (paths: string[]) => invoke<Selection>('inspect_files', { paths }),
   preview: (path: string, action: Action | null) => invoke<Preview>('preview', { path, action }),
-  submit: (request: Request) => invoke<string>('submit', { request }),
+  submit: (request: Request, passwords?: Record<string, string>) =>
+    invoke<string>('submit', { request, passwords }),
+  mapping: (request: Request) => invoke<import('./documents').Mapping[]>('mapping', { request }),
   active: () => invoke<Task[]>('active'),
   history: (offset = 0, count = 100) => invoke<Task[]>('history', { offset, count }),
   cancel: (id: string, batch = false) => invoke<number>('cancel', { id, batch }),

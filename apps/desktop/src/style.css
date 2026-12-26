@@ -750,3 +750,38 @@ progress {
     scroll-behavior: auto !important;
   }
 }
+.page-order {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-height: 240px;
+  overflow: auto;
+}
+.page-order > div {
+  padding: 8px 2px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  cursor: grab;
+  user-select: none;
+}
+.mapping {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 52px;
+  border-top: 1px solid var(--line);
+  padding: 5px;
+}
+.mapping > * {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.mapping strong {
+  direction: rtl;
+  text-align: left;
+  font-weight: 500;
+}

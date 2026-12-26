@@ -64,7 +64,7 @@ fn main(){
  _=>{}
  }
  })
- .invoke_handler(tauri::generate_handler![commands::init,commands::configure_media,commands::pick,commands::scan,commands::save,
+ .invoke_handler(tauri::generate_handler![commands::init,commands::mapping,commands::configure_media,commands::pick,commands::scan,commands::save,
  commands::output,commands::inspect_files,commands::preview,commands::submit,commands::retry,
  commands::active,commands::history,commands::cancel,commands::clear_history,commands::reveal,quit])
  .run(tauri::generate_context!());

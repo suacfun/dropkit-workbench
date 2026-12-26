@@ -11,7 +11,10 @@ pub fn identify(path:&Path)->Result<FileInfo>{
  let mut kind=Kind::Other;
  let mut properties=serde_json::Value::Null;let mut problem=None;
  if head.is_empty(){problem=Some(Problem::new(Code::CorruptedFile,"empty file"))}
- else if matches!(image::guess_format(&head),Ok(image::ImageFormat::Png|image::ImageFormat::Jpeg|image::ImageFormat::WebP|image::ImageFormat::Bmp)){
+ else if head.starts_with(b"%PDF-")||extension=="pdf"&&head.iter().take(1024).copied().collect::<Vec<_>>().windows(5).any(|x|x==b"%PDF-"){
+ kind=Kind::Pdf;
+ match crate::pdf::inspect(path){Ok(v)=>properties=v,Err(e)=>problem=Some(e)}
+ }else if matches!(image::guess_format(&head),Ok(image::ImageFormat::Png|image::ImageFormat::Jpeg|image::ImageFormat::WebP|image::ImageFormat::Bmp)){
  kind=Kind::Image;
  match images::inspect(path){
  Ok(v)=>{if v["animated"]==true{problem=Some(Problem::new(Code::Animation,"animated PNG/WebP"))}properties=v},
@@ -22,10 +25,10 @@ pub fn identify(path:&Path)->Result<FileInfo>{
  match crate::media::engine().and_then(|m|m.probe(path,&crate::control::Control::default())){
  Ok((k,v))=>{kind=k;properties=v},Err(e)=>problem=Some(e)
  }
- }else if mime_guess::from_path(path).first_raw().is_some_and(|x|x.starts_with("image/")){
+ }else if extension=="pdf"{problem=Some(Problem::new(Code::CorruptedFile,"PDF header"))}else if mime_guess::from_path(path).first_raw().is_some_and(|x|x.starts_with("image/")){
  problem=Some(Problem::new(Code::UnsupportedFormat,"unsupported or mismatched image header"))
  }
- let recommended=registry().into_iter().filter(|t|t.available&&t.inputs.contains(&kind)&&problem.is_none()).map(|t|t.id.to_string()).collect::<Vec<_>>();
+ let recommended=registry().into_iter().filter(|t|t.available&&t.inputs.contains(&kind)&&(t.engine=="files"||problem.is_none())&&!(t.id=="extract"&&properties["tracks"].as_array().is_some_and(|x|x.is_empty()))).map(|t|t.id.to_string()).collect::<Vec<_>>();
  Ok(FileInfo{path:path.into(),name,size:md.len(),kind,mime,extension,created:md.created().ok().map(millis),modified:md.modified().ok().map(millis),readable:true,symlink:false,supported:!recommended.is_empty(),properties,recommended,problem})
 }
 pub fn describe(p:&Path)->FileInfo{

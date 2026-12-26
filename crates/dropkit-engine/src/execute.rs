@@ -17,11 +17,16 @@ pub fn execute(req:&Request,ctx:&mut Control)->Result<Outcome>{
  for path in &req.files{
   ctx.check()?;
   stamps.push(Stamp::read(path)?);
+  if spec.engine=="files"{continue}
   let info=inspect::identify(path)?;
   if let Some(e)=info.problem{return Err(e)}
   if !spec.inputs.contains(&info.kind){return Err(Problem::new(Code::Incompatible,info.mime))}
  }
  if !spec.group && req.files.len()!=1{return Err(Problem::invalid("one file per task"))}
+ if spec.engine=="files"{
+ if req.plan.active().count()!=1{return Err(Problem::new(Code::Incompatible,"file tools must run independently"))}
+ return crate::files::process(req,&stamps,ctx)
+ }
  let root=paths::output_root(first,req.directory.as_deref())?;
  paths::check_space(4096,fs2::available_space(&root)?)?;
  let temp=tempfile::Builder::new().prefix(".dropkit-").tempdir_in(&root)?;
@@ -34,6 +39,11 @@ pub fn execute(req:&Request,ctx:&mut Control)->Result<Outcome>{
   let dest=temp.path().join(format!("step-{i}"));
   let source=&inputs[0];
   match action{
+ Action::Rename(_)|Action::Classify(_)|Action::Duplicates(_)|Action::Checksum(_)=>return Err(Problem::invalid("file operation cannot run at this step")),
+ Action::PdfMerge(o)|Action::PdfSplit(o)|Action::PdfExtract(o)|Action::PdfReorder(o)|Action::PdfRotate(o)=>{
+ let (out,warnings,data)=crate::pdf::process(&inputs,&dest,action.id(),o,ctx)?;
+ inputs=out;outcome.warnings.extend(warnings);outcome.data=data
+ },
  Action::VideoConvert(o)|Action::VideoCompress(o)|Action::VideoTrim(o)|Action::Gif(o)|Action::Extract(o)|Action::AudioConvert(o)|Action::AudioTrim(o)|Action::AudioJoin(o)|Action::Volume(o)|Action::StripAudio(o)=>{
  let (out,warnings,data)=crate::media::engine()?.process(&inputs,&dest,action.id(),o,ctx)?;
  inputs=vec![out];outcome.warnings.extend(warnings);outcome.data=data

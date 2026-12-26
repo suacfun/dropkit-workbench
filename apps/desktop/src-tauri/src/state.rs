@@ -60,15 +60,24 @@ impl Host{
  }
  Ok(files)
  }
- pub fn submit(&self,app:&AppHandle,r:Request,retry:Option<String>)->Result<String>{
+ pub fn submit(&self,app:&AppHandle,r:Request,retry:Option<String>,secrets:dropkit_engine::control::Secrets)->Result<String>{
  self.check_output(r.directory.as_deref())?;
  for p in &r.files{self.check(p)?;}
+ dropkit_engine::execute::validate(&r)?;
+ if let Action::Rename(o)=r.plan.first()? && o.in_place{
+ if r.plan.id!="single"||r.plan.steps.len()!=1{return Err(Problem::invalid("in-place rename is not allowed in workflows"))}
+ let map=dropkit_engine::files::preview(&r)?;
+ let sample=map.iter().take(6).map(|m|format!("{} → {}",m.source.file_name().unwrap_or_default().to_string_lossy(),m.target.file_name().unwrap_or_default().to_string_lossy())).collect::<Vec<_>>().join("\n");
+ let dir=map[0].source.parent().unwrap_or_else(||Path::new("")).display();
+ let msg=if self.zh(){format!("原地重命名 {} 个文件？将更改原件并在此目录保存恢复映射。\n{dir}\n{sample}",map.len())}else{format!("Rename {} original files in place? A recovery map will be written here.\n{dir}\n{sample}",map.len())};
+ if !confirm(app,msg){return Err(Problem::new(Code::Cancelled,"rename declined"))}
+ }
  if r.policy==Policy::Overwrite{
  let target=r.directory.as_ref().map(|p|p.display().to_string()).unwrap_or_else(||"DropKit".into());
  let msg=if self.zh(){format!("允许本批次在 {target} 中覆盖同名输出文件？此操作无法撤销。")}else{format!("Replace conflicting outputs in {target} for this batch? This cannot be undone.")};
  if !confirm(app,msg){return Err(Problem::new(Code::Cancelled,"overwrite declined"))}
  }
- self.queue.submit(r,retry)
+ self.queue.submit_with_secrets(r,retry,secrets)
  }
 }
 pub fn expand(dir:&Path,recursive:bool)->Result<Vec<PathBuf>>{

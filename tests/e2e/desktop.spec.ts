@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
-import { mkdirSync, readFileSync, copyFileSync, rmSync, readdirSync } from 'node:fs'
+import { writeFileSync, mkdirSync, readFileSync, copyFileSync, rmSync, readdirSync } from 'node:fs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
@@ -102,6 +102,63 @@ test('native picker, OLE drop, images, restart, locale and theme', async () => {
       await expect(p.locator('h1')).toHaveText('设置')
       await p.locator('.preferences select').nth(1).selectOption('light')
       await expect(p.locator('html')).toHaveAttribute('data-theme', 'light')
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 })
+  }
+})
+
+function pdfFixture() {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 400 480] /Resources << >> >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>',
+    '<< /Length 18 >>\nstream\n0 0 80 80 re S\nq Q\nendstream',
+  ]
+  let out = '%PDF-1.4\n'
+  const offsets = []
+  for (const [n, o] of objects.entries()) {
+    offsets.push(out.length)
+    out += String(n + 1) + ' 0 obj\n' + o + '\nendobj\n'
+  }
+  const start = out.length
+  out +=
+    'xref\n0 6\n0000000000 65535 f \n' +
+    offsets.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('')
+  return out + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + start + '\n%%EOF\n'
+}
+test('real PDF split, rename preview and checksum results', async () => {
+  const id = randomUUID(),
+    root = join(tmpdir(), 'dropkit-test-' + id)
+  mkdirSync(root)
+  const pdf = join(root, '双页 1.pdf')
+  writeFileSync(pdf, pdfFixture())
+  try {
+    await launch(id, root, async (p, pid) => {
+      native(pid, 'drop', pdf)
+      await expect(p.locator('.file-row')).toContainText('2 ')
+      const tool = (name: RegExp) => p.locator('.tool-main').filter({ hasText: name }).click()
+      const home = () => p.locator('nav button').first().click()
+      await tool(/拆分 PDF|Split PDF/)
+      await p.locator('.actionbar .primary').click()
+      await expect(p.locator('.Completed')).toHaveCount(1)
+      expect(readdirSync(join(root, 'DropKit')).filter((x) => x.endsWith('.pdf'))).toHaveLength(2)
+      await home()
+      await tool(/批量重命名|Batch rename/)
+      await p.getByLabel(/前缀|Prefix/).fill('copy-')
+      await expect(p.locator('.mapping')).toContainText('copy-双页 1.pdf')
+      await p.locator('.actionbar .primary').click()
+      await expect(p.locator('.Completed')).toHaveCount(2)
+      expect(readFileSync(join(root, 'DropKit', 'copy-双页 1.pdf'), 'utf8')).toEqual(pdfFixture())
+      await home()
+      await tool(/文件校验|Checksums/)
+      await p.locator('.actionbar .primary').click()
+      await expect(p.locator('.Completed')).toHaveCount(3)
+      await p.locator('.data .file-name').first().click()
+      await expect(p.getByRole('button', { name: /复制校验值|Copy digest/ })).toBeVisible()
+      await p.keyboard.press('Escape')
+      await expect(p.getByRole('dialog')).toHaveCount(0)
     })
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 })

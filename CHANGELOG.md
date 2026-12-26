@@ -11,3 +11,7 @@
 ### Media
 
 - Added local FFmpeg and FFprobe management, progress, process containment, media conversion and validated playback fixtures.
+
+### PDF and files
+
+- Added page editing, privacy-safe password entry, duplicate reports, staged rename, classification and checksum manifests.

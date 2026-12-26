@@ -54,6 +54,10 @@ impl Scheduler{
  self.lock().limit=n;self.dispatch();Ok(())
  }
  pub fn submit(&self,req:Request,retry_of:Option<String>)->Result<String>{
+ self.submit_with_secrets(req,retry_of,Default::default())
+ }
+ pub fn submit_with_secrets(&self,req:Request,retry_of:Option<String>,secrets:crate::control::Secrets)->Result<String>{
+ let secrets=Arc::new(secrets);
  execute::validate(&req)?;
  let spec=req.plan.first()?.spec();let resources=req.plan.resources();
  let id=if req.plan.active().count()==1{spec.id}else{"workflow"};
@@ -74,7 +78,7 @@ impl Scheduler{
  s.store.save_many(&tasks)?;
  for t in tasks{
  let weak=Arc::downgrade(&self.state);let id=t.id.clone();let notify=self.notify.clone();
- let control=Control::new(move|step,stage,ratio|{
+ let mut control=Control::new(move|step,stage,ratio|{
  if let Some(state)=weak.upgrade(){
  let mut s=state.lock().unwrap_or_else(|p|p.into_inner());
  if let Some(slot)=s.slots.iter_mut().find(|e|e.task.id==id){
@@ -86,7 +90,7 @@ impl Scheduler{
  }
  }
  });
- s.slots.push_back(Slot{task:t,control,last:None});
+ control.secrets=secrets.clone();s.slots.push_back(Slot{task:t,control,last:None});
  }
  }
  (self.notify)(None);self.dispatch();Ok(batch_id)
