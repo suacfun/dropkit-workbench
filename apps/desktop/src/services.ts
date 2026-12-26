@@ -1,6 +1,10 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Settings, Task, Init, Selection, Action, Preview, Request } from './types'
+import type { Plan, Settings, Task, Init, Selection, Action, Preview, Request } from './types'
 export const api = {
+  validate: (plan: Plan) => invoke<void>('validate_flow', { plan }),
+  importFlow: () => invoke<Plan | null>('import_flow'),
+  exportFlow: (plan: Plan) => invoke<boolean>('export_flow', { plan }),
+  examples: () => invoke<Plan[]>('examples'),
   pause: (paused?: boolean) => invoke<boolean>('pause_queue', { paused }),
   configure: (mode: 'check' | 'choose' | 'forget') => invoke<Init>('configure_media', { mode }),
   init: () => invoke<Init>('init'),

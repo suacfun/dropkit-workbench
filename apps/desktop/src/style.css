@@ -785,3 +785,40 @@ progress {
   text-align: left;
   font-weight: 500;
 }
+.flow-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.flow-step {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px;
+  gap: 3px;
+}
+.flow-step.chosen {
+  background: var(--tone);
+  border-color: var(--accent);
+}
+.flow-step.grabbed {
+  outline: 2px dashed var(--accent);
+}
+.flow-step button.grow {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.drag-handle {
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  color: var(--sub);
+  padding: 6px 1px;
+}
+.page-order > div {
+  touch-action: none;
+}

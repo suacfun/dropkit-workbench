@@ -50,13 +50,23 @@ function Pages({ pages, change }: { pages: number[]; change: Change }) {
       <div className="page-order">
         {pages.map((p, i) => (
           <div
-            draggable
             key={p}
-            onDragStart={() => {
+            data-page={i}
+            onPointerDown={(e) => {
+              if ((e.target as HTMLElement).closest('button')) return
               drag.current = i
+              e.currentTarget.setPointerCapture(e.pointerId)
             }}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={() => move(drag.current, i)}
+            onPointerUp={(e) => {
+              const target = document
+                .elementFromPoint(e.clientX, e.clientY)
+                ?.closest<HTMLElement>('[data-page]')
+              if (target && drag.current >= 0) move(drag.current, Number(target.dataset.page))
+              drag.current = -1
+            }}
+            onPointerCancel={() => {
+              drag.current = -1
+            }}
             className="row"
           >
             <IconButton label={t('up') + ' ' + p} disabled={!i} onClick={() => move(i, i - 1)}>
@@ -143,6 +153,7 @@ export function FileFields({
 }) {
   const { t } = useTranslation()
   const { tool, options: o } = action
+  const workflow = useApp((s) => s.page === 'workflow')
   const toggle = (key: string, label = key) => (
     <Toggle text={t(label)} checked={!!o[key]} onChange={(v) => change(key, v)} />
   )
@@ -233,10 +244,10 @@ export function FileFields({
             options={['keep', 'upper', 'lower']}
             onChange={(v) => change('casing', v)}
           />
-          {input('extension')}
+          {!workflow && input('extension')}
         </>
       )}
-      {toggle('inPlace')}
+      {!workflow && toggle('inPlace')}
       {!!o.inPlace && <p className="warning">{t('inPlaceWarning')}</p>}
     </>
   )

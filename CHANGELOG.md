@@ -19,3 +19,7 @@
 ### Scheduling
 
 - Added crash cleanup, priority editing, dispatch pause, searchable SQLite history, redacted diagnostics and contention tests.
+
+### Workflows
+
+- Added versioned JSON import/export, four tested plans, drag and keyboard editing, per-step progress and failure policy.

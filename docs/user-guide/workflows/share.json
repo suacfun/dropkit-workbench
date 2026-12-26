@@ -1,0 +1,97 @@
+{
+  "plan": {
+    "version": 1,
+    "id": "share",
+    "name": "Video sharing",
+    "steps": [
+      {
+        "enabled": true,
+        "action": {
+          "tool": "videoTrim",
+          "options": {
+            "format": "mp4",
+            "codec": "auto",
+            "quality": "balanced",
+            "crf": 23,
+            "preset": "medium",
+            "width": 0,
+            "fps": 0,
+            "videoKbps": 0,
+            "audioKbps": 160,
+            "track": 0,
+            "start": 0.0,
+            "end": 30.0,
+            "fast": true,
+            "colors": 256,
+            "dither": "sierra2_4a",
+            "loops": 0,
+            "volume": 1.0,
+            "subtitles": false,
+            "allowHdrLoss": false
+          }
+        }
+      },
+      {
+        "enabled": true,
+        "action": {
+          "tool": "videoConvert",
+          "options": {
+            "format": "mp4",
+            "codec": "auto",
+            "quality": "high",
+            "crf": 23,
+            "preset": "medium",
+            "width": 0,
+            "fps": 0,
+            "videoKbps": 0,
+            "audioKbps": 160,
+            "track": 0,
+            "start": 0.0,
+            "end": 0.0,
+            "fast": false,
+            "colors": 256,
+            "dither": "sierra2_4a",
+            "loops": 0,
+            "volume": 1.0,
+            "subtitles": false,
+            "allowHdrLoss": false
+          }
+        }
+      },
+      {
+        "enabled": true,
+        "action": {
+          "tool": "videoCompress",
+          "options": {
+            "format": "mp4",
+            "codec": "auto",
+            "quality": "balanced",
+            "crf": 23,
+            "preset": "medium",
+            "width": 0,
+            "fps": 0,
+            "videoKbps": 0,
+            "audioKbps": 160,
+            "track": 0,
+            "start": 0.0,
+            "end": 0.0,
+            "fast": false,
+            "colors": 256,
+            "dither": "sierra2_4a",
+            "loops": 0,
+            "volume": 1.0,
+            "subtitles": false,
+            "allowHdrLoss": false
+          }
+        }
+      }
+    ],
+    "failure": "continue"
+  },
+  "inputs": [
+    "video"
+  ],
+  "mapping": "previousOutput",
+  "destination": "chooseAtRun",
+  "cleanup": "always"
+}

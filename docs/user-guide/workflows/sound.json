@@ -1,0 +1,96 @@
+{
+  "plan": {
+    "version": 1,
+    "id": "sound",
+    "name": "Extract audio",
+    "steps": [
+      {
+        "enabled": true,
+        "action": {
+          "tool": "extract",
+          "options": {
+            "format": "copy",
+            "codec": "auto",
+            "quality": "balanced",
+            "crf": 23,
+            "preset": "medium",
+            "width": 0,
+            "fps": 0,
+            "videoKbps": 0,
+            "audioKbps": 160,
+            "track": 0,
+            "start": 0.0,
+            "end": 0.0,
+            "fast": false,
+            "colors": 256,
+            "dither": "sierra2_4a",
+            "loops": 0,
+            "volume": 1.0,
+            "subtitles": false,
+            "allowHdrLoss": false
+          }
+        }
+      },
+      {
+        "enabled": true,
+        "action": {
+          "tool": "audioConvert",
+          "options": {
+            "format": "mp3",
+            "codec": "auto",
+            "quality": "balanced",
+            "crf": 23,
+            "preset": "medium",
+            "width": 0,
+            "fps": 0,
+            "videoKbps": 0,
+            "audioKbps": 160,
+            "track": 0,
+            "start": 0.0,
+            "end": 0.0,
+            "fast": false,
+            "colors": 256,
+            "dither": "sierra2_4a",
+            "loops": 0,
+            "volume": 1.0,
+            "subtitles": false,
+            "allowHdrLoss": false
+          }
+        }
+      },
+      {
+        "enabled": true,
+        "action": {
+          "tool": "rename",
+          "options": {
+            "algorithm": "sha256",
+            "expected": "",
+            "export": false,
+            "prefix": "",
+            "suffix": "-audio",
+            "find": "",
+            "replace": "",
+            "regex": false,
+            "insensitive": false,
+            "sequence": false,
+            "start": 0,
+            "digits": 0,
+            "date": false,
+            "extension": "",
+            "casing": "keep",
+            "inPlace": false,
+            "rule": "extension",
+            "category": ""
+          }
+        }
+      }
+    ],
+    "failure": "continue"
+  },
+  "inputs": [
+    "video"
+  ],
+  "mapping": "previousOutput",
+  "destination": "chooseAtRun",
+  "cleanup": "always"
+}

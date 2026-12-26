@@ -22,6 +22,7 @@ import i18n, { language } from './i18n'
 import { api } from './services'
 import { useApp, addFiles, navigate, refresh, run, set, get, report } from './store'
 import type { Page, Problem, Status } from './types'
+import { WorkflowEditor } from './workflow'
 import { Workspace } from './workspace'
 import { Editor, Back } from './editor'
 import { Tasks } from './tasks'
@@ -143,6 +144,7 @@ function App() {
           <h3>{t('tools')}</h3>
           {[...new Set(init.tools.map((x) => x.category))].map(nav)}
           <h3>{t('activity')}</h3>
+          {nav('workflow')}
           {nav('queue')}
           {nav('history')}
         </nav>
@@ -169,6 +171,8 @@ function App() {
         </header>
         {action && spec ? (
           <Editor key={spec.id} action={action} spec={spec} />
+        ) : page === 'workflow' ? (
+          <WorkflowEditor />
         ) : page === 'settings' ? (
           <Preferences />
         ) : page === 'help' ? (

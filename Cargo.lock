@@ -938,6 +938,7 @@ dependencies = [
  "mime_guess",
  "regex",
  "rusqlite",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",

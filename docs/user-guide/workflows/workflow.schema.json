@@ -1,0 +1,925 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "definitions": {
+    "Action": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/FilesOptions"
+            },
+            "tool": {
+              "enum": [
+                "rename"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/FilesOptions"
+            },
+            "tool": {
+              "enum": [
+                "classify"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/FilesOptions"
+            },
+            "tool": {
+              "enum": [
+                "duplicates"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/FilesOptions"
+            },
+            "tool": {
+              "enum": [
+                "checksum"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/PdfOptions"
+            },
+            "tool": {
+              "enum": [
+                "pdfMerge"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/PdfOptions"
+            },
+            "tool": {
+              "enum": [
+                "pdfSplit"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/PdfOptions"
+            },
+            "tool": {
+              "enum": [
+                "pdfExtract"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/PdfOptions"
+            },
+            "tool": {
+              "enum": [
+                "pdfReorder"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/PdfOptions"
+            },
+            "tool": {
+              "enum": [
+                "pdfRotate"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/MediaOptions"
+            },
+            "tool": {
+              "enum": [
+                "videoConvert"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/MediaOptions"
+            },
+            "tool": {
+              "enum": [
+                "videoCompress"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/MediaOptions"
+            },
+            "tool": {
+              "enum": [
+                "videoTrim"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/MediaOptions"
+            },
+            "tool": {
+              "enum": [
+                "gif"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/MediaOptions"
+            },
+            "tool": {
+              "enum": [
+                "extract"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/MediaOptions"
+            },
+            "tool": {
+              "enum": [
+                "audioConvert"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/MediaOptions"
+            },
+            "tool": {
+              "enum": [
+                "audioTrim"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/MediaOptions"
+            },
+            "tool": {
+              "enum": [
+                "audioJoin"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/MediaOptions"
+            },
+            "tool": {
+              "enum": [
+                "volume"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/MediaOptions"
+            },
+            "tool": {
+              "enum": [
+                "stripAudio"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/ImagesOptions"
+            },
+            "tool": {
+              "enum": [
+                "convert"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/ImagesOptions"
+            },
+            "tool": {
+              "enum": [
+                "compress"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/ImagesOptions"
+            },
+            "tool": {
+              "enum": [
+                "resize"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "options": {
+              "$ref": "#/definitions/ImagesOptions"
+            },
+            "tool": {
+              "enum": [
+                "stripImage"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "tool"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Algorithm": {
+      "enum": [
+        "sha256",
+        "blake3",
+        "sha512",
+        "md5"
+      ],
+      "type": "string"
+    },
+    "Casing": {
+      "enum": [
+        "keep",
+        "upper",
+        "lower"
+      ],
+      "type": "string"
+    },
+    "Cleanup": {
+      "enum": [
+        "always"
+      ],
+      "type": "string"
+    },
+    "Destination": {
+      "enum": [
+        "chooseAtRun"
+      ],
+      "type": "string"
+    },
+    "Failure": {
+      "enum": [
+        "continue",
+        "stopBatch"
+      ],
+      "type": "string"
+    },
+    "FilesOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Algorithm"
+            }
+          ],
+          "default": "sha256"
+        },
+        "casing": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Casing"
+            }
+          ],
+          "default": "keep"
+        },
+        "category": {
+          "default": "",
+          "type": "string"
+        },
+        "date": {
+          "default": false,
+          "type": "boolean"
+        },
+        "digits": {
+          "default": 0,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "expected": {
+          "default": "",
+          "type": "string"
+        },
+        "export": {
+          "default": false,
+          "type": "boolean"
+        },
+        "extension": {
+          "default": "",
+          "type": "string"
+        },
+        "find": {
+          "default": "",
+          "type": "string"
+        },
+        "inPlace": {
+          "default": false,
+          "type": "boolean"
+        },
+        "insensitive": {
+          "default": false,
+          "type": "boolean"
+        },
+        "prefix": {
+          "default": "",
+          "type": "string"
+        },
+        "regex": {
+          "default": false,
+          "type": "boolean"
+        },
+        "replace": {
+          "default": "",
+          "type": "string"
+        },
+        "rule": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Rule"
+            }
+          ],
+          "default": "extension"
+        },
+        "sequence": {
+          "default": false,
+          "type": "boolean"
+        },
+        "start": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "suffix": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Fit": {
+      "enum": [
+        "bounds",
+        "width",
+        "height",
+        "percent",
+        "exact",
+        "fill",
+        "crop"
+      ],
+      "type": "string"
+    },
+    "Format": {
+      "enum": [
+        "keep",
+        "png",
+        "jpeg",
+        "webp",
+        "bmp"
+      ],
+      "type": "string"
+    },
+    "ImagesOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "allowColorLoss": {
+          "default": false,
+          "type": "boolean"
+        },
+        "background": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fit": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Fit"
+            }
+          ],
+          "default": "bounds"
+        },
+        "format": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Format"
+            }
+          ],
+          "default": "keep"
+        },
+        "height": {
+          "default": 1080,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "keepExif": {
+          "default": false,
+          "type": "boolean"
+        },
+        "left": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "percent": {
+          "default": 50,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "quality": {
+          "default": 85,
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "targetKb": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "top": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "upscale": {
+          "default": false,
+          "type": "boolean"
+        },
+        "width": {
+          "default": 1920,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Kind": {
+      "enum": [
+        "image",
+        "video",
+        "audio",
+        "pdf",
+        "other"
+      ],
+      "type": "string"
+    },
+    "Mapping": {
+      "enum": [
+        "previousOutput"
+      ],
+      "type": "string"
+    },
+    "MediaOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "allowHdrLoss": {
+          "default": false,
+          "type": "boolean"
+        },
+        "audioKbps": {
+          "default": 160,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "codec": {
+          "default": "auto",
+          "type": "string"
+        },
+        "colors": {
+          "default": 256,
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "crf": {
+          "default": 23,
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "dither": {
+          "default": "sierra2_4a",
+          "type": "string"
+        },
+        "end": {
+          "default": 0.0,
+          "format": "double",
+          "type": "number"
+        },
+        "fast": {
+          "default": false,
+          "type": "boolean"
+        },
+        "format": {
+          "default": "mp4",
+          "type": "string"
+        },
+        "fps": {
+          "default": 0,
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "loops": {
+          "default": 0,
+          "format": "int16",
+          "type": "integer"
+        },
+        "preset": {
+          "default": "medium",
+          "type": "string"
+        },
+        "quality": {
+          "default": "balanced",
+          "type": "string"
+        },
+        "start": {
+          "default": 0.0,
+          "format": "double",
+          "type": "number"
+        },
+        "subtitles": {
+          "default": false,
+          "type": "boolean"
+        },
+        "track": {
+          "default": 0,
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "videoKbps": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "volume": {
+          "default": 1.0,
+          "format": "double",
+          "type": "number"
+        },
+        "width": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "PdfOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "acceptSignature": {
+          "default": false,
+          "type": "boolean"
+        },
+        "chunk": {
+          "default": 1,
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "degrees": {
+          "default": 90,
+          "format": "uint16",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "pages": {
+          "default": "",
+          "type": "string"
+        },
+        "plainOutput": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Plan": {
+      "additionalProperties": false,
+      "properties": {
+        "failure": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Failure"
+            }
+          ],
+          "default": "continue"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/definitions/Step"
+          },
+          "maxItems": 24,
+          "minItems": 1,
+          "type": "array"
+        },
+        "version": {
+          "const": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "steps",
+        "version"
+      ],
+      "type": "object"
+    },
+    "Rule": {
+      "enum": [
+        "extension",
+        "type",
+        "created",
+        "modified",
+        "size",
+        "custom"
+      ],
+      "type": "string"
+    },
+    "Step": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/Action"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "enabled"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "cleanup": {
+      "$ref": "#/definitions/Cleanup"
+    },
+    "destination": {
+      "$ref": "#/definitions/Destination"
+    },
+    "inputs": {
+      "items": {
+        "$ref": "#/definitions/Kind"
+      },
+      "type": "array"
+    },
+    "mapping": {
+      "$ref": "#/definitions/Mapping"
+    },
+    "plan": {
+      "$ref": "#/definitions/Plan"
+    }
+  },
+  "required": [
+    "cleanup",
+    "destination",
+    "inputs",
+    "mapping",
+    "plan"
+  ],
+  "title": "Portable",
+  "type": "object"
+}

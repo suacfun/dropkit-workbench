@@ -1,0 +1,100 @@
+{
+  "plan": {
+    "version": 1,
+    "id": "web",
+    "name": "Web images",
+    "steps": [
+      {
+        "enabled": true,
+        "action": {
+          "tool": "resize",
+          "options": {
+            "format": "keep",
+            "quality": 85,
+            "fit": "bounds",
+            "width": 1600,
+            "height": 1600,
+            "percent": 50,
+            "left": 0,
+            "top": 0,
+            "upscale": false,
+            "background": null,
+            "keepExif": false,
+            "allowColorLoss": false,
+            "targetKb": null
+          }
+        }
+      },
+      {
+        "enabled": true,
+        "action": {
+          "tool": "stripImage",
+          "options": {
+            "format": "keep",
+            "quality": 85,
+            "fit": "bounds",
+            "width": 1920,
+            "height": 1080,
+            "percent": 50,
+            "left": 0,
+            "top": 0,
+            "upscale": false,
+            "background": null,
+            "keepExif": false,
+            "allowColorLoss": false,
+            "targetKb": null
+          }
+        }
+      },
+      {
+        "enabled": true,
+        "action": {
+          "tool": "convert",
+          "options": {
+            "format": "webp",
+            "quality": 85,
+            "fit": "bounds",
+            "width": 1920,
+            "height": 1080,
+            "percent": 50,
+            "left": 0,
+            "top": 0,
+            "upscale": false,
+            "background": null,
+            "keepExif": false,
+            "allowColorLoss": false,
+            "targetKb": null
+          }
+        }
+      },
+      {
+        "enabled": true,
+        "action": {
+          "tool": "compress",
+          "options": {
+            "format": "keep",
+            "quality": 85,
+            "fit": "bounds",
+            "width": 1920,
+            "height": 1080,
+            "percent": 50,
+            "left": 0,
+            "top": 0,
+            "upscale": false,
+            "background": null,
+            "keepExif": false,
+            "allowColorLoss": false,
+            "targetKb": null
+          }
+        }
+      }
+    ],
+    "failure": "continue"
+  },
+  "inputs": [
+    "image"
+  ],
+  "mapping": "previousOutput",
+  "destination": "chooseAtRun",
+  "cleanup": "always"
+}

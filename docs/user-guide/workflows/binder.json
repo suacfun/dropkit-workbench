@@ -1,0 +1,55 @@
+{
+  "plan": {
+    "version": 1,
+    "id": "binder",
+    "name": "PDF binder",
+    "steps": [
+      {
+        "enabled": true,
+        "action": {
+          "tool": "pdfMerge",
+          "options": {
+            "pages": "",
+            "degrees": 90,
+            "chunk": 1,
+            "acceptSignature": false,
+            "plainOutput": false
+          }
+        }
+      },
+      {
+        "enabled": true,
+        "action": {
+          "tool": "rename",
+          "options": {
+            "algorithm": "sha256",
+            "expected": "",
+            "export": false,
+            "prefix": "",
+            "suffix": "-merged",
+            "find": "",
+            "replace": "",
+            "regex": false,
+            "insensitive": false,
+            "sequence": false,
+            "start": 0,
+            "digits": 0,
+            "date": false,
+            "extension": "",
+            "casing": "keep",
+            "inPlace": false,
+            "rule": "extension",
+            "category": ""
+          }
+        }
+      }
+    ],
+    "failure": "continue"
+  },
+  "inputs": [
+    "pdf"
+  ],
+  "mapping": "previousOutput",
+  "destination": "chooseAtRun",
+  "cleanup": "always"
+}

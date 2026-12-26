@@ -81,7 +81,7 @@ test('native picker, OLE drop, images, restart, locale and theme', async () => {
       await p.getByRole('button', { name: /Preview output|预览输出/ }).click()
       await expect(p.locator('.columns .between small').first()).toContainText(/Result|处理结果/)
       await p.locator('.actionbar .primary').click()
-      await expect(p.locator('.Completed')).toBeVisible()
+      await expect(p.locator('.task-row.data .Completed')).toBeVisible()
       expect(readFileSync(source)).toEqual(original)
       expect(readdirSync(join(root, 'DropKit'))).toContain('彩色 图像.webp')
       expect(readFileSync(join(root, 'DropKit', '彩色 图像.webp')).toString('ascii', 8, 12)).toBe(
@@ -96,7 +96,7 @@ test('native picker, OLE drop, images, restart, locale and theme', async () => {
     await launch(id, root, async (p) => {
       await expect(p.locator('html')).toHaveAttribute('data-theme', 'dark')
       await expect(p.locator('h1')).toHaveText('Workspace')
-      await expect(p.locator('.Completed')).toBeVisible()
+      await expect(p.locator('.task-row.data .Completed')).toBeVisible()
       await p.getByRole('button', { name: 'Settings' }).click()
       await p.locator('.preferences select').nth(0).selectOption('zh-CN')
       await expect(p.locator('h1')).toHaveText('设置')
@@ -142,23 +142,70 @@ test('real PDF split, rename preview and checksum results', async () => {
       const home = () => p.locator('nav button').first().click()
       await tool(/拆分 PDF|Split PDF/)
       await p.locator('.actionbar .primary').click()
-      await expect(p.locator('.Completed')).toHaveCount(1)
+      await expect(p.locator('.task-row.data .Completed')).toHaveCount(1)
       expect(readdirSync(join(root, 'DropKit')).filter((x) => x.endsWith('.pdf'))).toHaveLength(2)
       await home()
       await tool(/批量重命名|Batch rename/)
       await p.getByLabel(/前缀|Prefix/).fill('copy-')
       await expect(p.locator('.mapping')).toContainText('copy-双页 1.pdf')
       await p.locator('.actionbar .primary').click()
-      await expect(p.locator('.Completed')).toHaveCount(2)
+      await expect(p.locator('.task-row.data .Completed')).toHaveCount(2)
       expect(readFileSync(join(root, 'DropKit', 'copy-双页 1.pdf'), 'utf8')).toEqual(pdfFixture())
       await home()
       await tool(/文件校验|Checksums/)
       await p.locator('.actionbar .primary').click()
-      await expect(p.locator('.Completed')).toHaveCount(3)
+      await expect(p.locator('.task-row.data .Completed')).toHaveCount(3)
       await p.locator('.data .file-name').first().click()
       await expect(p.getByRole('button', { name: /复制校验值|Copy digest/ })).toBeVisible()
       await p.keyboard.press('Escape')
       await expect(p.getByRole('dialog')).toHaveCount(0)
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 })
+  }
+})
+test('workflow editor persists and runs the real web image sequence', async () => {
+  const id = randomUUID(),
+    root = join(tmpdir(), 'dropkit-test-' + id)
+  mkdirSync(root)
+  const file = join(root, 'web input.png')
+  copyFileSync('apps/desktop/src-tauri/icons/icon.png', file)
+  try {
+    await launch(id, root, async (p, pid) => {
+      await p
+        .locator('nav button')
+        .filter({ hasText: /自动化工作流|Workflows/ })
+        .first()
+        .click()
+      await p
+        .locator('select[aria-label]')
+        .filter({ has: p.locator('option[value="web"]') })
+        .selectOption('web')
+      await expect(p.locator('.flow-step')).toHaveCount(4)
+      const handle = p.locator('.drag-handle').first()
+      const target = p.locator('.flow-step').nth(1)
+      await handle.dragTo(target)
+      await expect(p.locator('.flow-step').first()).toContainText(
+        /清理图片元数据|Remove image metadata/,
+      )
+      await p.getByRole('button', { name: /下移 1|Move down 1/ }).click()
+      await p.getByRole('button', { name: /保存工作流|Save workflow/ }).click()
+      await expect(p.locator('.flow-steps + div + div')).toContainText(/保存成功|Saved/)
+      native(pid, 'drop', file)
+      await p.locator('.actionbar .primary').click()
+      await expect(p.locator('.task-row.data .Completed')).toHaveCount(1, { timeout: 15000 })
+      expect(readdirSync(join(root, 'DropKit'))).toEqual(['web input.webp'])
+      expect(readFileSync(join(root, 'DropKit', 'web input.webp')).toString('ascii', 8, 12)).toBe(
+        'WEBP',
+      )
+      await p
+        .locator('nav button')
+        .filter({ hasText: /自动化工作流|Workflows/ })
+        .first()
+        .click()
+      await p.getByRole('button', { name: /导入 JSON|Import JSON/ }).click()
+      native(pid, 'open', resolve('docs/user-guide/workflows/binder.json'))
+      await expect(p.locator('.flow-step')).toHaveCount(2)
     })
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 })

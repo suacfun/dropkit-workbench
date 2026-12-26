@@ -1,0 +1,7 @@
+# Phase 5 • Workflows
+
+Reviewed the registry and task engine after the Phase 4 regression. Added typed version 1 portable plans, schema generation with the existing MIT-licensed schemars dependency, native JSON dialogs, SQLite persistence and editable linear steps. See [guide and generated examples](../user-guide/workflows.md). Regenerate them with cargo run -p dropkit-engine --example export_workflows.
+
+Tested generated files against actual engines. cargo test -p dropkit-engine --test workflows --test documents passed six tests. Opt-in cargo test -p dropkit-engine --test media -- --include-ignored passed both tests including real MP4 and MP3 workflows. Tested type mismatches, unknown fields, input/output compatibility, cancelled and failed intermediate steps, stop-batch and conflict cleanup. npm test passed six tests. npm run check and the custom protocol build passed. The real Windows editor test dragged a step, changed order by keyboard-accessible controls, saved a plan, dropped a PNG, ran to disk, verified the WebP header and imported a PDF workflow. Its first assertion incorrectly matched the validation style. It now checks the queue row and output bytes.
+
+Workflows cannot import paths or executable commands. Output authorization is per run. No branching or independent parallel steps. Workflow operations can re-encode multiple times. The quality review must check preview scope, native confirmation, history, performance, permissions and distribution risks.
