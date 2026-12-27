@@ -5,16 +5,18 @@ use image::{
     codecs::{
         jpeg::JpegEncoder,
         png::{CompressionType, FilterType, PngDecoder, PngEncoder},
-        webp::{WebPDecoder, WebPEncoder},
+        webp::WebPDecoder,
     },
     imageops::FilterType::Lanczos3,
     metadata::Orientation,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs::File,
     io::{BufReader, BufWriter, Write},
     path::Path,
+    time::SystemTime,
 };
 const MAX_PIXELS: u64 = 40_000_000;
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -81,6 +83,7 @@ pub struct Options {
     pub keep_exif: bool,
     pub allow_color_loss: bool,
     pub target_kb: Option<u32>,
+    pub webp_lossless: bool,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -98,6 +101,7 @@ impl Default for Options {
             keep_exif: false,
             allow_color_loss: false,
             target_kb: None,
+            webp_lossless: false,
         }
     }
 }
@@ -250,7 +254,45 @@ struct Render {
     format: Format,
     icc: Option<Vec<u8>>,
     exif: Option<Vec<u8>>,
+    webp_lossless: bool,
     warnings: Vec<String>,
+}
+fn encode_webp(buf: &mut Vec<u8>, render: &Render, q: u8) -> Result<()> {
+    use image::ColorType as ImageColor;
+    use image_webp::{ColorType, EncoderParams, WebPEncoder};
+    let color = match render.im.color() {
+        ImageColor::Rgb8 => ColorType::Rgb8,
+        ImageColor::Rgba8 => ColorType::Rgba8,
+        ImageColor::L8 => ColorType::L8,
+        ImageColor::La8 => ColorType::La8,
+        _ => {
+            return Err(Problem::new(
+                Code::UnsupportedFormat,
+                "WebP needs 8-bit RGB(A)",
+            ));
+        }
+    };
+    let mut enc = WebPEncoder::new(buf);
+    if let Some(c) = &render.icc {
+        enc.set_icc_profile(c.clone());
+    }
+    if let Some(e) = &render.exif {
+        enc.set_exif_metadata(e.clone());
+    }
+    let mut params = EncoderParams::default();
+    params.use_lossy = !render.webp_lossless;
+    params.lossy_quality = q;
+    enc.set_params(params);
+    enc.encode(
+        render.im.as_bytes(),
+        render.im.width(),
+        render.im.height(),
+        color,
+    )
+    .map_err(|e| match e {
+        image_webp::EncodingError::IoError(err) => Problem::from(err),
+        other => Problem::new(Code::InternalError, other.to_string()),
+    })
 }
 impl Render {
     fn encode(&self, q: u8) -> Result<Vec<u8>> {
@@ -279,7 +321,7 @@ impl Render {
                 self,
                 &self.im,
             )?,
-            Format::Webp => write(WebPEncoder::new_lossless(&mut buf), self, &self.im)?,
+            Format::Webp => encode_webp(&mut buf, self, q)?,
             Format::Bmp => write(
                 image::codecs::bmp::BmpEncoder::new(&mut buf),
                 self,
@@ -309,6 +351,8 @@ pub fn process(
     } else {
         o.format
     };
+    // Removing metadata must not force a lossy re-encode of an existing WebP.
+    let webp_lossless = format == Format::Webp && (o.webp_lossless || tool == "stripImage");
     if animated(path, src)? {
         return Err(Problem::new(Code::Animation, "multiple frames"));
     }
@@ -363,14 +407,16 @@ pub fn process(
         format,
         icc,
         exif,
+        webp_lossless,
         warnings,
     };
     ctx.update("encode", None)?;
     let mut q = o.quality;
     let mut bytes = out.encode(q)?;
     if let Some(kb) = o.target_kb {
-        if format != Format::Jpeg {
-            return Err(Problem::invalid("target size requires JPEG"));
+        let lossy_target = format == Format::Jpeg || (format == Format::Webp && !webp_lossless);
+        if !lossy_target {
+            return Err(Problem::invalid("target size requires JPEG or lossy WebP"));
         }
         let limit = kb as usize * 1024;
         if bytes.len() > limit {
@@ -411,10 +457,10 @@ pub fn process(
     Ok((
         file,
         out.warnings,
-        serde_json::json!({"width":width,"height":height,"format":format,"quality":if format==Format::Jpeg{Some(q)}else{None}}),
+        serde_json::json!({"width":width,"height":height,"format":format,"quality":if format==Format::Jpeg||(format==Format::Webp&&!webp_lossless){Some(q)}else{None}}),
     ))
 }
-pub fn thumbnail(path: &Path) -> Result<String> {
+fn thumbnail_png(path: &Path) -> Result<Vec<u8>> {
     let r = reader(path)?;
     let mut d = r.into_decoder()?;
     let (w, h) = d.dimensions();
@@ -425,8 +471,163 @@ pub fn thumbnail(path: &Path) -> Result<String> {
     let mut data = std::io::Cursor::new(Vec::new());
     im.thumbnail(640, 480)
         .write_to(&mut data, ImageFormat::Png)?;
-    Ok(format!(
-        "data:image/png;base64,{}",
-        BASE64_STANDARD.encode(data.into_inner())
-    ))
+    Ok(data.into_inner())
+}
+fn data_uri(png: &[u8]) -> String {
+    format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png))
+}
+pub fn thumbnail(path: &Path) -> Result<String> {
+    Ok(data_uri(&thumbnail_png(path)?))
+}
+
+/// Thumbnails smaller than 640×480 are cached in the app-owned cache folder.
+/// The key includes the path, size and modification time so an edited file
+/// never serves a stale preview. A failed cache write never fails the preview.
+const CACHE_FILES: usize = 600;
+pub fn thumbnail_cached(path: &Path, cache: &Path) -> Result<String> {
+    let md = paths::file(path)?.metadata()?;
+    let modified = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let mut hasher = Sha256::new();
+    hasher.update(path.as_os_str().to_string_lossy().to_lowercase().as_bytes());
+    hasher.update(format!("\n{}\n{}", md.len(), modified).as_bytes());
+    let key: String = hasher
+        .finalize()
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect();
+    let target = cache.join(format!("{key}.png"));
+    if let Ok(bytes) = std::fs::read(&target)
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    {
+        return Ok(data_uri(&bytes));
+    }
+    let png = thumbnail_png(path)?;
+    if std::fs::create_dir_all(cache).is_ok()
+        && let Ok(mut tmp) = tempfile::NamedTempFile::new_in(cache)
+        && tmp.write_all(&png).is_ok()
+        && tmp.as_file().sync_all().is_ok()
+    {
+        let _ = tmp.persist(&target);
+        prune_thumbnail_cache(cache);
+    }
+    Ok(data_uri(&png))
+}
+fn prune_thumbnail_cache(cache: &Path) {
+    let Ok(entries) = std::fs::read_dir(cache) else {
+        return;
+    };
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        if entry.path().extension().is_none_or(|e| e != "png") {
+            continue;
+        }
+        let Ok(md) = entry.metadata() else {
+            continue;
+        };
+        if md.is_file() {
+            files.push((md.modified().ok(), entry.path()));
+        }
+    }
+    if files.len() <= CACHE_FILES {
+        return;
+    }
+    files.sort_by_key(|(t, _)| (*t).unwrap_or(SystemTime::UNIX_EPOCH));
+    for (_, path) in files.iter().take(files.len() - CACHE_FILES / 2) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+/// Remove only cache entries DropKit wrote (`<64 hex>.png`). Never recursive.
+pub fn clear_thumbnail_cache(cache: &Path) -> Result<u64> {
+    let entries = match std::fs::read_dir(cache) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
+    let mut removed = 0;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ours = name.len() == 68
+            && name.ends_with(".png")
+            && name[..64].chars().all(|c| c.is_ascii_hexdigit());
+        if !ours || !entry.file_type()?.is_file() {
+            continue;
+        }
+        std::fs::remove_file(entry.path())?;
+        removed += 1;
+    }
+    Ok(removed)
+}
+
+/// Import an explicitly pasted Windows clipboard bitmap into a newly chosen PNG.
+/// The application never uses the user's clipboard as a temporary working file.
+pub fn save_pasted(data: &[u8], png: bool, dest: &Path) -> Result<()> {
+    use image::codecs::bmp::BmpDecoder;
+    use std::io::Cursor;
+    if data.is_empty() || data.len() > 128 * 1024 * 1024 {
+        return Err(Problem::limit("clipboard image exceeds 128 MiB"));
+    }
+    if dest
+        .extension()
+        .is_none_or(|s| !s.eq_ignore_ascii_case("png"))
+    {
+        return Err(Problem::invalid("PNG extension required"));
+    }
+    let dir = dest
+        .parent()
+        .ok_or_else(|| Problem::invalid("clipboard save directory"))?;
+    paths::validate_path(dir)?;
+    paths::valid_leaf(
+        dest.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default(),
+    )?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    if png {
+        let mut decoder = PngDecoder::new(Cursor::new(data))?;
+        let (w, h) = decoder.dimensions();
+        dimensions(w, h)?;
+        if decoder.is_apng()? {
+            return Err(Problem::new(Code::Animation, "animated clipboard"));
+        }
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(384 * 1024 * 1024);
+        decoder.set_limits(limits)?;
+        drop(DynamicImage::from_decoder(decoder)?);
+        // GlobalSize can include padding. Never append bytes beyond PNG's IEND chunk.
+        let mut end = 8usize;
+        loop {
+            let header = data
+                .get(end..end + 8)
+                .ok_or_else(|| Problem::new(Code::CorruptedFile, "PNG chunk"))?;
+            let size = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+            end = end
+                .checked_add(12)
+                .and_then(|n| n.checked_add(size))
+                .filter(|n| *n <= data.len())
+                .ok_or_else(|| Problem::new(Code::CorruptedFile, "PNG length"))?;
+            if &header[4..8] == b"IEND" && size == 0 {
+                break;
+            }
+        }
+        tmp.write_all(&data[..end])?;
+    } else {
+        let mut decoder = BmpDecoder::new_without_file_header(Cursor::new(data))?;
+        let (w, h) = decoder.dimensions();
+        dimensions(w, h)?;
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(384 * 1024 * 1024);
+        decoder.set_limits(limits)?;
+        let img = DynamicImage::from_decoder(decoder)?;
+        img.write_to(tmp.as_file_mut(), ImageFormat::Png)?;
+    }
+    tmp.as_file().sync_all()?;
+    let path = tmp.into_temp_path();
+    let _ = thumbnail(&path)?;
+    paths::move_new(&path, dest)?;
+    Ok(())
 }

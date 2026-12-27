@@ -117,9 +117,13 @@ pub fn examples() -> Vec<Plan> {
                 StripImage(Default::default()),
                 Convert(images::Options {
                     format: images::Format::Webp,
+                    webp_lossless: true,
                     ..Default::default()
                 }),
-                Compress(Default::default()),
+                Compress(images::Options {
+                    webp_lossless: true,
+                    ..Default::default()
+                }),
             ],
         ),
         plan(

@@ -1,6 +1,17 @@
 import { create } from 'zustand'
 import { api } from './services'
-import type { FileInfo, Page, Init, Problem, Task, Settings, Action, Spec, Plan } from './types'
+import type {
+  Delta,
+  FileInfo,
+  Page,
+  Init,
+  Problem,
+  Task,
+  Settings,
+  Action,
+  Spec,
+  Plan,
+} from './types'
 import { z } from 'zod'
 
 interface State {
@@ -15,7 +26,9 @@ interface State {
   action?: Action
   plan?: Plan
   error?: Problem
+  storageError?: Problem | null
   hover: boolean
+  thumbs: Record<string, string | null>
 }
 export const useApp = create<State>(() => ({
   usage: {},
@@ -26,6 +39,7 @@ export const useApp = create<State>(() => ({
   active: [],
   history: [],
   hover: false,
+  thumbs: {},
 }))
 export const get = useApp.getState
 export const set = useApp.setState
@@ -46,13 +60,23 @@ export async function run(fn: () => Promise<unknown>) {
     report(e)
   }
 }
+export function mergeDelta(current: Task[], delta: Delta) {
+  if (!delta.order && !delta.updates.length) return current
+  const byId = new Map(current.map((x) => [x.id, x]))
+  for (const row of delta.updates) byId.set(row.id, row)
+  return delta.order ? delta.order.map((id) => byId.get(id)!) : current.map((t) => byId.get(t.id)!)
+}
+let cursor = 0
 let refreshId = 0,
   historyId = 0
 export async function refresh(history = true) {
   const id = ++refreshId
   const hid = history ? ++historyId : historyId
-  const active = await api.active()
-  if (id === refreshId) set({ active })
+  const delta = await api.active(cursor)
+  if (id === refreshId) {
+    cursor = delta.cursor
+    set((s) => ({ active: mergeDelta(s.active, delta), storageError: delta.storageError }))
+  }
   if (history) {
     const [tasks, usage] = await Promise.all([api.history(0, 100), api.usage()])
     if (hid === historyId) set({ history: tasks, usage })
@@ -79,15 +103,33 @@ export async function addFiles(paths: string[]) {
   try {
     for (let i = 0; i < paths.length; i += 32) {
       const { files, folders } = await api.inspect(paths.slice(i, i + 32))
-      set((s) => ({
-        files: mergeFiles(s.files, files),
-        folders: [...s.folders, ...folders],
-        page: s.action || s.page === 'workflow' ? s.page : 'home',
-      }))
+      set((s) => {
+        // A re-inspected file may have changed on disk: drop its cached list thumbnail.
+        const thumbs = { ...s.thumbs }
+        for (const f of files) delete thumbs[f.path]
+        return {
+          files: mergeFiles(s.files, files),
+          folders: [...s.folders, ...folders],
+          page: s.action || s.page === 'workflow' ? s.page : 'home',
+          thumbs,
+        }
+      })
     }
   } finally {
     set((s) => ({ inspecting: s.inspecting - 1 }))
   }
+}
+export function pasteFiles() {
+  return run(async () => addFiles(await api.paste()))
+}
+/** Lazily fetch one list thumbnail through the cached Rust preview command. */
+export function loadThumb(path: string) {
+  if (path in get().thumbs) return
+  set((s) => ({ thumbs: { ...s.thumbs, [path]: null } }))
+  void api.preview(path, null).then(
+    (p) => set((s) => ({ thumbs: { ...s.thumbs, [path]: p.thumbnail } })),
+    () => {},
+  )
 }
 export function pick(folder = false) {
   return run(async () => addFiles(await api.pick(folder)))

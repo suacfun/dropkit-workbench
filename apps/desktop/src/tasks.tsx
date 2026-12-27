@@ -60,7 +60,11 @@ function Actions({ task }: { task: Task }) {
   )
 }
 function TaskDetails({ task: x, close }: { task: Task; close: () => void }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const action = x.request.plan.steps.find((s) => s.enabled)?.action
+  const mapping = action?.tool === 'rename' || action?.tool === 'classify'
+  const inPlace = mapping && !!action.options.inPlace
+  const skipped = x.outcome.warnings.filter((w) => w === 'skipped').length
   const [policy, change] = useState<'number' | 'skip' | 'overwrite'>('number')
   return (
     <Modal title={t('result')} onClose={close}>
@@ -96,14 +100,14 @@ function TaskDetails({ task: x, close }: { task: Task; close: () => void }) {
             </select>
           </label>
         )}
-        {x.error?.code === 'OutputConflict' && (
+        {x.error?.code === 'OutputConflict' && !inPlace && (
           <div className="row">
             <select
               aria-label={t('conflict')}
               value={policy}
               onChange={(e) => change(e.target.value as typeof policy)}
             >
-              {['number', 'skip', 'overwrite'].map((k) => (
+              {(mapping ? ['number', 'skip'] : ['number', 'skip', 'overwrite']).map((k) => (
                 <option key={k} value={k}>
                   {t(k)}
                 </option>
@@ -123,9 +127,10 @@ function TaskDetails({ task: x, close }: { task: Task; close: () => void }) {
           </div>
         )}
         {!!x.error && <Issue problem={x.error} />}
-        {x.outcome.warnings.map((w, i) => (
+        {[...new Set(x.outcome.warnings)].map((w, i) => (
           <p className="warning" key={i}>
             {t(w)}
+            {w === 'skipped' && skipped > 1 ? ' × ' + skipped : ''}
           </p>
         ))}
         <strong>
@@ -137,9 +142,24 @@ function TaskDetails({ task: x, close }: { task: Task; close: () => void }) {
             <strong>
               {t('output')} · {bytes(x.outcome.outputBytes)}
               {x.inputBytes > 0
-                ? ' (' + ((x.outcome.outputBytes / x.inputBytes - 1) * 100).toFixed(1) + '%)'
+                ? ' (' +
+                  new Intl.NumberFormat(i18n.language, {
+                    style: 'percent',
+                    maximumFractionDigits: 1,
+                    signDisplay: 'exceptZero',
+                  }).format(x.outcome.outputBytes / x.inputBytes - 1) +
+                  ')'
                 : ''}
             </strong>
+            {x.inputBytes > x.outcome.outputBytes &&
+              !skipped &&
+              ['convert', 'compress', 'resize', 'stripImage', 'videoCompress'].includes(
+                x.toolId,
+              ) && (
+                <small>
+                  {t('savedSpace')} · {bytes(x.inputBytes - x.outcome.outputBytes)}
+                </small>
+              )}
             <code>{x.outcome.outputFiles.join('\n')}</code>
           </>
         )}
@@ -165,7 +185,7 @@ function Progress({ x }: { x: Task }) {
       <small title={x.outcome.outputFiles[0]}>
         {x.error
           ? t(x.error.code)
-          : x.outcome.warnings.includes('skipped')
+          : !x.outcome.outputFiles.length && x.outcome.warnings.includes('skipped')
             ? t('skipped')
             : x.outcome.outputFiles[0]
               ? displayName(x.outcome.outputFiles[0])
@@ -288,7 +308,9 @@ export function TaskList({
                 <span title={x.request.plan.name}>{t(x.toolId)}</span>
                 <span className={'row ' + x.status}>
                   <Icon />
-                  {x.outcome.warnings.includes('skipped') ? t('skipped') : t(x.status)}
+                  {x.outcome.warnings.includes('skipped')
+                    ? t(x.outcome.outputFiles.length ? 'partialSkip' : 'skipped')
+                    : t(x.status)}
                 </span>
                 <Progress x={x} />
                 <small>

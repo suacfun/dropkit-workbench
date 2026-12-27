@@ -169,6 +169,106 @@ async fn queue_survives_failure_and_cancellation() {
     ));
 }
 #[test]
+fn webp_lossy_quality_and_lossless_round_trip() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("Noise 噪点.png");
+    let mut state = 0x12345678u32;
+    RgbaImage::from_fn(160, 120, |_, _| {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        Rgba([(state >> 16) as u8, (state >> 8) as u8, state as u8, 255])
+    })
+    .save_with_format(&p, ImageFormat::Png)
+    .unwrap();
+    let run = |o: Options| {
+        execute(
+            &request(p.clone(), Action::Compress(o)),
+            &mut Control::default(),
+        )
+    };
+    let lossless = run(Options {
+        format: Format::Webp,
+        webp_lossless: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let low = run(Options {
+        format: Format::Webp,
+        quality: 20,
+        ..Default::default()
+    })
+    .unwrap();
+    let high = run(Options {
+        format: Format::Webp,
+        quality: 90,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(low.output_bytes < high.output_bytes);
+    assert!(low.output_bytes < lossless.output_bytes);
+    assert_eq!(low.data["quality"].as_u64(), Some(20));
+    assert_eq!(high.data["quality"].as_u64(), Some(90));
+    assert!(lossless.data["quality"].is_null());
+    for out in [&lossless, &low, &high] {
+        assert_eq!(out.output_files[0].extension().unwrap(), "webp");
+        assert_eq!(
+            image::open(&out.output_files[0]).unwrap().dimensions(),
+            (160, 120)
+        );
+        assert!(out.output_files[0].starts_with(d.path().join("DropKit")));
+    }
+    assert!(
+        run(Options {
+            format: Format::Webp,
+            webp_lossless: true,
+            target_kb: Some(20),
+            ..Default::default()
+        })
+        .is_err()
+    );
+    let target = run(Options {
+        format: Format::Webp,
+        quality: 95,
+        target_kb: Some(12),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(target.output_bytes <= 12 * 1024 || target.warnings.iter().any(|w| w == "targetMiss"));
+}
+
+#[test]
+fn thumbnail_cache_is_keyed_invalidated_and_clearable() {
+    use dropkit_engine::images::{clear_thumbnail_cache, thumbnail_cached};
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("缓存 测试.png");
+    let cache = d.path().join("thumbs");
+    fixture(&p, 64, 48);
+    let a = thumbnail_cached(&p, &cache).unwrap();
+    assert!(a.starts_with("data:image/png;base64,"));
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+    assert_eq!(thumbnail_cached(&p, &cache).unwrap(), a);
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+    std::thread::sleep(Duration::from_millis(20));
+    RgbaImage::from_pixel(64, 48, Rgba([1, 200, 30, 255]))
+        .save_with_format(&p, ImageFormat::Png)
+        .unwrap();
+    let b = thumbnail_cached(&p, &cache).unwrap();
+    assert_ne!(a, b);
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 2);
+    let victim = fs::read_dir(&cache)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(&victim, b"not a png").unwrap();
+    assert_eq!(thumbnail_cached(&p, &cache).unwrap(), b);
+    fs::write(cache.join("keep.txt"), b"keep").unwrap();
+    assert_eq!(clear_thumbnail_cache(&cache).unwrap(), 2);
+    assert!(cache.join("keep.txt").exists());
+    assert_eq!(clear_thumbnail_cache(&cache).unwrap(), 0);
+}
+
+#[test]
 fn rejects_invalid_options() {
     for o in [
         Options {
@@ -186,4 +286,31 @@ fn rejects_invalid_options() {
     ] {
         assert!(o.validate().is_err())
     }
+}
+
+#[test]
+fn paste_png_and_dib_do_not_overwrite() {
+    use dropkit_engine::images::save_pasted;
+    let folder = tempfile::tempdir().unwrap();
+    let img = image::RgbImage::from_pixel(37, 21, image::Rgb([10, 80, 50]));
+    let bmp = folder.path().join("source.bmp");
+    let png = folder.path().join("粘贴 图像.png");
+    let copy = folder.path().join("another.png");
+    img.save(&bmp).unwrap();
+    let dib = std::fs::read(bmp).unwrap();
+    save_pasted(&dib[14..], false, &png).unwrap();
+    assert_eq!(image::open(&png).unwrap().into_rgb8(), img);
+    let bytes = std::fs::read(&png).unwrap();
+    let mut padded = bytes.clone();
+    padded.extend_from_slice(b"clipboard padding");
+    save_pasted(&padded, true, &copy).unwrap();
+    assert_eq!(bytes, std::fs::read(&copy).unwrap());
+    assert_eq!(
+        save_pasted(&bytes, true, &copy).unwrap_err().code,
+        dropkit_engine::Code::OutputConflict
+    );
+    let bad = folder.path().join("broken.png");
+    assert!(save_pasted(&bytes[..30], true, &bad).is_err());
+    assert!(!bad.exists());
+    assert_eq!(folder.path().read_dir().unwrap().count(), 3);
 }

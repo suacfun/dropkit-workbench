@@ -6,7 +6,7 @@ use crate::{
     paths::{self, Stamp},
     registry::Action,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub fn validate(req: &Request) -> Result<()> {
     req.plan.validate()?;
@@ -30,16 +30,16 @@ pub fn execute(req: &Request, ctx: &mut Control) -> Result<Outcome> {
     for (n, path) in req.files.iter().enumerate() {
         ctx.check()?;
         let current = Stamp::read(path)?;
-        if let Some(baseline) = ctx.stamps.get(n) {
-            if &current != baseline.as_ref().map_err(Clone::clone)? {
-                return Err(Problem::new(Code::Changed, "input changed while waiting"));
-            }
+        if let Some(baseline) = ctx.stamps.get(n)
+            && &current != baseline.as_ref().map_err(Clone::clone)?
+        {
+            return Err(Problem::new(Code::Changed, "input changed while waiting"));
         }
         stamps.push(current);
         if spec.engine == "files" {
             continue;
         }
-        let info = inspect::identify(path)?;
+        let info = inspect::identify_with_control(path, ctx)?;
         if let Some(e) = info.problem {
             return Err(e);
         }
@@ -70,11 +70,6 @@ pub fn execute(req: &Request, ctx: &mut Control) -> Result<Outcome> {
         .rand_bytes(0)
         .tempdir_in(&root)?;
     std::fs::write(temp.path().join("owner"), stage_id)?;
-    let protected = if ctx.protected.is_empty() {
-        &req.files
-    } else {
-        ctx.protected.as_ref()
-    };
     let mut inputs = req.files.clone();
     let mut outcome = Outcome::default();
     let mut stem = first
@@ -98,7 +93,8 @@ pub fn execute(req: &Request, ctx: &mut Control) -> Result<Outcome> {
                     .extension()
                     .and_then(|x| x.to_str())
                     .ok_or_else(|| Problem::invalid("extension"))?;
-                let name = o.changed(
+                let name = o.changed_with_date(
+                    first,
                     &first.with_file_name(format!("{stem}.{ext}")),
                     ctx.sequence,
                     o.pattern()?.as_ref(),
@@ -179,7 +175,7 @@ pub fn execute(req: &Request, ctx: &mut Control) -> Result<Outcome> {
     }
     ctx.commit()?;
     for (temp_path, name, size) in planned {
-        let published = paths::publish(temp_path, &root, &name, req.policy, protected);
+        let published = ctx.publish(temp_path, &root, &name, req);
         if let Err(ref e) = published
             && !outcome.output_files.is_empty()
         {
@@ -201,16 +197,52 @@ pub fn execute(req: &Request, ctx: &mut Control) -> Result<Outcome> {
     Ok(outcome)
 }
 pub fn image_preview(path: &Path, action: &Action) -> Result<serde_json::Value> {
-    let temp = tempfile::tempdir()?;
-    let dest: PathBuf = temp.path().join("preview");
-    match action {
-        _ if !action.spec().preview => return Err(Problem::invalid("no preview")),
-        Action::Convert(o) | Action::Resize(o) | Action::Compress(o) | Action::StripImage(o) => {
-            let (p, _, data) = images::process(path, &dest, action.id(), o, &Control::default())?;
-            Ok(
-                serde_json::json!({"thumbnail":images::thumbnail(&p)?,"size":p.metadata()?.len(),"data":data}),
-            )
-        }
-        _ => Err(Problem::invalid("no preview")),
+    let plan = crate::model::Plan {
+        version: 1,
+        id: "single".into(),
+        name: String::new(),
+        steps: vec![crate::registry::Step {
+            enabled: true,
+            action: action.clone(),
+        }],
+        failure: Default::default(),
+    };
+    image_plan_preview(path, plan, &Control::default())
+}
+
+/// Run all enabled steps with the production engine. Only an isolated temporary
+/// destination is permitted, including when the last step adjusts the file name.
+pub fn image_plan_preview(
+    path: &Path,
+    plan: crate::model::Plan,
+    control: &Control,
+) -> Result<serde_json::Value> {
+    plan.validate()?;
+    if !plan.first()?.spec().preview
+        || plan.active().any(|action| {
+            !action.spec().preview
+                && !matches!(action, Action::Rename(o) if !o.in_place && o.extension.is_empty())
+        })
+    {
+        return Err(Problem::invalid("image preview only"));
     }
+    let temp = tempfile::tempdir()?;
+    let req = Request {
+        files: vec![path.to_owned()],
+        plan,
+        directory: Some(temp.path().into()),
+        policy: Default::default(),
+        suffix: String::new(),
+        priority: 0,
+    };
+    let result = execute(&req, &mut control.clone())?;
+    let out = result
+        .output_files
+        .first()
+        .ok_or_else(|| Problem::invalid("preview output"))?;
+    let image = images::thumbnail(out)?;
+    temp.close()?;
+    Ok(
+        serde_json::json!({"thumbnail":image, "size":result.output_bytes, "data":result.data, "warnings":result.warnings}),
+    )
 }

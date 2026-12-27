@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import i18n, { language } from './i18n'
 import { api } from './services'
-import { useApp, addFiles, navigate, refresh, run, set, get, report } from './store'
+import { useApp, addFiles, pasteFiles, navigate, refresh, run, set, get, report } from './store'
 import type { Page, Problem, Status } from './types'
 import { WorkflowEditor } from './workflow'
 import { Workspace } from './workspace'
@@ -45,11 +45,33 @@ const icons: Record<Page, typeof Image> = {
 }
 function App() {
   const { t } = useTranslation()
-  const { page, init, active, hover, folders, action, error, inspecting } = useApp()
+  const { page, init, active, hover, folders, action, error, inspecting, storageError } = useApp()
   const [collapsed, fold] = useState(false)
   const [recursive, include] = useState(false)
   const [exit, ask] = useState(false)
   useEffect(() => {
+    const paste = (e: KeyboardEvent) => {
+      if (
+        !e.isTrusted ||
+        e.defaultPrevented ||
+        e.repeat ||
+        !e.ctrlKey ||
+        e.shiftKey ||
+        e.altKey ||
+        e.key.toLowerCase() !== 'v'
+      )
+        return
+      if (
+        !get().init ||
+        document.querySelector('[role=dialog]') ||
+        (e.target instanceof Element &&
+          e.target.closest('input, textarea, select,[contenteditable]'))
+      )
+        return
+      e.preventDefault()
+      void pasteFiles()
+    }
+    window.addEventListener('keydown', paste)
     let live = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let completed = false
@@ -77,7 +99,11 @@ function App() {
       if (!live) return
       const init = await api.init()
       if (live) {
-        set({ init })
+        const starts: Page[] = ['home', 'workflow', 'queue', 'history', 'settings', 'help']
+        const page = starts.includes(init.settings.startupPage as Page)
+          ? (init.settings.startupPage as Page)
+          : 'home'
+        set({ init, page })
         await refresh()
       }
     })
@@ -86,6 +112,7 @@ function App() {
     }, 2500)
     return () => {
       live = false
+      window.removeEventListener('keydown', paste)
       clearInterval(sync)
       clearTimeout(timer)
       for (const ev of events) void ev.then((stop) => stop()).catch(report)
@@ -139,7 +166,7 @@ function App() {
           </svg>
           <strong>DropKit</strong>
         </div>
-        <nav>
+        <nav aria-label={t('primaryNav')}>
           {nav('home')}
           <h3>{t('tools')}</h3>
           {[...new Set(init.tools.map((x) => x.category))].map(nav)}
@@ -148,7 +175,7 @@ function App() {
           {nav('queue')}
           {nav('history')}
         </nav>
-        <nav className="bottom">
+        <nav className="bottom" aria-label={t('supportNav')}>
           {nav('settings')}
           {nav('help')}
         </nav>
@@ -169,6 +196,28 @@ function App() {
             </small>
           )}
         </header>
+        {storageError && (
+          <section className="warning row">
+            <div className="grow">
+              <strong>
+                {t('storageProblem')} · {t(storageError.code)}
+              </strong>
+              <p>{t('storageAdvice')}</p>
+            </div>
+            <button
+              type="button"
+              className="primary"
+              onClick={() =>
+                run(async () => {
+                  await api.retryStorage()
+                  await refresh()
+                })
+              }
+            >
+              {t('retrySave')}
+            </button>
+          </section>
+        )}
         {action && spec ? (
           <Editor key={spec.id} action={action} spec={spec} />
         ) : page === 'workflow' ? (
@@ -192,6 +241,8 @@ function App() {
         <span>{t('running', { count: active.length - waiting })}</span>
         <span>{t('waiting', { count: waiting })}</span>
         <span className="grow" />
+        <span className="engine-status">{t(init.media ? 'mediaReady' : 'mediaMissing')}</span>
+        <span className="divider" />
         <span>v{init.version}</span>
       </footer>
       {hover && <div className="drop-mask">{t('dropping')}</div>}
@@ -220,7 +271,7 @@ function App() {
           <Issue problem={error} />
         </Modal>
       )}
-      {exit && (
+      {exit && !storageError && (
         <Modal title={t('confirmExit')} onClose={() => ask(false)}>
           <p>{t('exitHint')}</p>
           <div className="row">

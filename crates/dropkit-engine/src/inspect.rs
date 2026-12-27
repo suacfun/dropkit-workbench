@@ -7,6 +7,13 @@ use crate::{
 use std::{io::Read, path::Path};
 
 pub fn identify(path: &Path) -> Result<FileInfo> {
+    identify_with_control(path, &crate::control::Control::default())
+}
+pub(crate) fn identify_with_control(
+    path: &Path,
+    ctx: &crate::control::Control,
+) -> Result<FileInfo> {
+    ctx.check()?;
     let f = paths::file(path)?;
     let md = f.metadata()?;
     let mut head = Vec::new();
@@ -91,9 +98,7 @@ pub fn identify(path: &Path) -> Result<FileInfo> {
         } else {
             Kind::Video
         };
-        match crate::media::engine()
-            .and_then(|m| m.probe(path, &crate::control::Control::default()))
-        {
+        match crate::media::engine().and_then(|m| m.probe(path, ctx)) {
             Ok((k, v)) => {
                 kind = k;
                 properties = v

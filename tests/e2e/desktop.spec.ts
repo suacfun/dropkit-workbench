@@ -1,3 +1,4 @@
+import { AxeBuilder } from '@axe-core/playwright'
 import { test, expect, chromium, type Page, type Browser } from '@playwright/test'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -76,6 +77,10 @@ test('native picker, OLE drop, images, restart, locale and theme', async () => {
       await p.getByRole('button', { name: /Clear selection|清空选择/ }).click()
       native(pid, 'drop', source)
       await expect(p.locator('.file-row')).toContainText('彩色 图像.png')
+      await expect(p.locator('.file-row img.file-thumb')).toHaveAttribute(
+        'src',
+        /^data:image\/png;base64,/,
+      )
       await p.locator('.tool-main').first().click()
       await expect(p.locator('.thumb img')).toBeVisible()
       await p.getByRole('button', { name: /Preview output|预览输出/ }).click()
@@ -207,6 +212,199 @@ test('workflow editor persists and runs the real web image sequence', async () =
       native(pid, 'open', resolve('docs/user-guide/workflows/binder.json'))
       await expect(p.locator('.flow-step')).toHaveCount(2)
     })
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 })
+  }
+})
+
+function fixtureMedia(root: string) {
+  const bin = process.env.DROPKIT_TEST_MEDIA
+  if (!bin) throw Error('DROPKIT_TEST_MEDIA must be a trusted local FFmpeg directory')
+  const encode = (args: string[]) =>
+    execFileSync(join(bin, 'ffmpeg.exe'), ['-v', 'error', '-nostdin', '-n', ...args], {
+      timeout: 20000,
+      windowsHide: true,
+    })
+  const video = join(root, '-彩色 测试.mp4')
+  const audio = join(root, '测试 音轨.wav')
+  encode([
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=size=320x180:rate=24',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:sample_rate=44100',
+    '-t',
+    '2',
+    '-c:v',
+    'libx264',
+    '-c:a',
+    'aac',
+    video,
+  ])
+  encode(['-i', video, '-vn', audio])
+  return { video, audio, bin }
+}
+
+async function connectEngine(p: Page, pid: number, bin: string) {
+  await p.locator('nav.bottom button').first().click()
+  await p.getByRole('button', { name: /选择 FFmpeg|Select FFmpeg/ }).click()
+  native(pid, 'open', resolve(bin, 'ffmpeg.exe'))
+  native(pid, 'ok', '.')
+  await expect(p.getByRole('button', { name: /断开|Disconnect/ })).toBeVisible({ timeout: 30000 })
+}
+
+test('local media tools produce decodable outputs under WebView2', async () => {
+  test.skip(
+    !process.env.DROPKIT_TEST_MEDIA,
+    'Set DROPKIT_TEST_MEDIA to a trusted local engine directory',
+  )
+  const id = randomUUID(),
+    root = join(tmpdir(), 'dropkit-test-' + id)
+  mkdirSync(root)
+  try {
+    const { video, bin } = fixtureMedia(root)
+    const original = readFileSync(video)
+    await launch(id, root, async (p, pid) => {
+      native(pid, 'drop', video)
+      await expect(p.locator('.file-row .danger')).toBeVisible()
+      await connectEngine(p, pid, bin)
+      const home = () => p.locator('nav button').first().click()
+      for (const [i, tool, fmt] of [
+        [1, /视频转换|Convert video/, 'mkv'],
+        [2, /提取音频|Extract audio/, 'mp3'],
+      ] as const) {
+        await home()
+        await expect(p.locator('.file-row')).toContainText('320 × 180')
+        await p.locator('.tool-main').filter({ hasText: tool }).click()
+        await p.locator('.columns select').first().selectOption(fmt)
+        await p.locator('.actionbar .primary').click()
+        await expect(p.locator('.task-row.data .Completed')).toHaveCount(i, { timeout: 30000 })
+        const dest = join(root, 'DropKit', '-彩色 测试.' + fmt)
+        const output = execFileSync(
+          join(bin, 'ffprobe.exe'),
+          ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', '-i', dest],
+          { encoding: 'utf8', windowsHide: true },
+        )
+        expect(output).toContain('audio')
+        expect(output.includes('video')).toBe(fmt === 'mkv')
+        execFileSync(
+          join(bin, 'ffmpeg.exe'),
+          ['-v', 'error', '-nostdin', '-xerror', '-i', dest, '-f', 'null', '-'],
+          { timeout: 18000, windowsHide: true },
+        )
+      }
+      expect(readFileSync(video)).toEqual(original)
+      expect(readdirSync(join(root, 'DropKit')).sort()).toEqual([
+        '-彩色 测试.mkv',
+        '-彩色 测试.mp3',
+      ])
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 })
+  }
+})
+test('desktop accessibility and layout across navigation, editors and device scales', async () => {
+  test.setTimeout(260000)
+  const id = randomUUID(),
+    root = join(tmpdir(), 'dropkit-test-' + id)
+  mkdirSync(root)
+  const image = join(root, '实际图片.png')
+  const pdf = join(root, '两页.pdf')
+  copyFileSync('apps/desktop/src-tauri/icons/icon.png', image)
+  writeFileSync(pdf, pdfFixture())
+  const problems: string[] = []
+  let checks = 0
+  try {
+    const media = process.env.DROPKIT_TEST_MEDIA ? fixtureMedia(root) : undefined
+    await launch(id, root, async (p, pid) => {
+      p.on('pageerror', (e) => problems.push(e.message))
+      const dev = await p.context().newCDPSession(p)
+      const nav = p.locator('nav button')
+      const audit = async (name: string, deep = true) => {
+        await p.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())))
+        const overflow = await p.evaluate(() =>
+          Array.from(
+            document.querySelectorAll<HTMLElement>(
+              '.shell,main,.scroll,.row,.pair,.stack,nav,.actionbar,button,label,.tool-main,.file-row,.panel,footer,.task-row',
+            ),
+          )
+            .filter(
+              (e) =>
+                e.scrollWidth > e.clientWidth + 3 &&
+                e.offsetWidth > 0 &&
+                getComputedStyle(e).overflowX === 'visible',
+            )
+            .map((e) => e.className || e.tagName),
+        )
+        if (overflow.length) problems.push(name + ' overflow ' + overflow.join(','))
+        if (deep) {
+          const result = await new AxeBuilder({ page: p }).setLegacyMode(true).analyze()
+          for (const v of result.violations)
+            problems.push(
+              name +
+                ' ' +
+                v.id +
+                ' ' +
+                v.nodes[0]?.target.join(' ') +
+                ' ' +
+                v.nodes[0]?.failureSummary?.slice(0, 240),
+            )
+        }
+        checks++
+      }
+      if (media) await connectEngine(p, pid, media.bin)
+      for (const [lang, theme, zoom, dpi] of [
+        ['zh-CN', 'light', '100%', 1],
+        ['en-US', 'dark', '100%', 2],
+        ['zh-CN', 'dark', '125%', 1.25],
+        ['en-US', 'light', '150%', 1.5],
+      ] as const) {
+        await dev.send('Emulation.setDeviceMetricsOverride', {
+          width: dpi === 1 ? 1200 : 960,
+          height: dpi === 1 ? 755 : 600,
+          deviceScaleFactor: dpi,
+          mobile: false,
+        })
+        await nav.nth(9).click()
+        await p.getByLabel(/语言|Language/).selectOption(lang)
+        await p.getByLabel(/主题|Theme/).selectOption(theme)
+        await p.getByLabel(/界面缩放|Interface scale/).selectOption(zoom)
+        await expect(p.locator('html')).toHaveAttribute('lang', lang)
+        await expect(p.locator('html')).toHaveAttribute('data-theme', theme)
+        await expect(nav).toHaveCount(11)
+        const prefix = lang + ' ' + theme + ' ' + zoom + ' '
+        for (let i = 0; i < 11; i++) {
+          await nav.nth(i).click()
+          await audit(prefix + 'page ' + i, zoom === '100%')
+        }
+        for (const [i, source] of [image, media?.video, media?.audio, pdf, image].entries()) {
+          if (!source) continue
+          await nav.first().click()
+          native(pid, 'drop', source)
+          await expect(p.locator('.file-row')).toHaveCount(1)
+          await expect(p.locator('.file-row .danger')).toHaveCount(0)
+          await nav.nth(i + 1).click()
+          const tools = p.locator('.tool-main:enabled')
+          const n = await tools.count()
+          expect(n).toBeGreaterThan(0)
+          for (let j = 0; j < n; j++) {
+            await tools.nth(j).click()
+            await expect(p.locator('.columns')).toBeVisible()
+            const adv = p.getByRole('checkbox', { name: /专业模式|Advanced/ })
+            if (await adv.count()) await adv.check()
+            const title = await p.locator('h1').innerText()
+            await audit(prefix + title, zoom === '100%')
+            await nav.nth(i + 1).click()
+          }
+          await p.getByRole('button', { name: /清空选择|Clear selection/ }).click()
+        }
+      }
+    })
+    console.log(checks + ' layout states checked')
+    expect(problems).toEqual([])
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 })
   }

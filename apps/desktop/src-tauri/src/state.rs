@@ -29,6 +29,8 @@ pub struct Settings {
     pub favorites: Vec<String>,
     pub presets: BTreeMap<String, Action>,
     pub workflows: Vec<Plan>,
+    pub startup_page: String,
+    pub start_maximized: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -45,6 +47,8 @@ impl Default for Settings {
             favorites: vec![],
             presets: BTreeMap::new(),
             workflows: Vec::new(),
+            startup_page: "home".into(),
+            start_maximized: false,
         }
     }
 }
@@ -58,6 +62,10 @@ impl Settings {
             || self.presets.len() > 200
             || self.workflows.len() > 100
             || self.favorites.len() > 100
+            || !matches!(
+                self.startup_page.as_str(),
+                "home" | "workflow" | "queue" | "history" | "settings" | "help"
+            )
         {
             return Err(Problem::invalid("settings range"));
         }
@@ -82,6 +90,7 @@ pub struct Host {
     pub grants: Arc<Mutex<Grants>>,
     pub settings: Arc<Mutex<Settings>>,
     pub preview: Arc<tokio::sync::Semaphore>,
+    pub cache: PathBuf,
 }
 pub fn confirm(app: &AppHandle, msg: String) -> bool {
     app.dialog()
@@ -90,6 +99,16 @@ pub fn confirm(app: &AppHandle, msg: String) -> bool {
         .buttons(MessageDialogButtons::OkCancel)
         .blocking_show()
 }
+#[cfg(windows)]
+fn system_chinese() -> bool {
+    // SAFETY: no arguments or external buffers. The low 10 bits are the primary language.
+    unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 4 }
+}
+#[cfg(not(windows))]
+fn system_chinese() -> bool {
+    std::env::var("LANG").unwrap_or_default().starts_with("zh")
+}
+
 impl Host {
     pub fn prefs(&self) -> Settings {
         self.settings
@@ -99,8 +118,7 @@ impl Host {
     }
     pub fn zh(&self) -> bool {
         let l = self.prefs().language;
-        l == "zh-CN"
-            || (l == "system" && std::env::var("LANG").unwrap_or_default().starts_with("zh"))
+        l == "zh-CN" || (l == "system" && system_chinese())
     }
     pub fn grants(&self) -> std::sync::MutexGuard<'_, Grants> {
         self.grants.lock().unwrap_or_else(|p| p.into_inner())
@@ -123,6 +141,10 @@ impl Host {
         if files.len() > 5000 {
             return Err(Problem::limit("5000 files"));
         }
+        for path in &files {
+            paths::validate_local(path)?;
+        }
+        self.queue.protect_inputs(&files);
         let mut g = self.grants();
         for p in &files {
             if p.is_dir() {
@@ -147,6 +169,23 @@ impl Host {
         dropkit_engine::execute::validate(&r)?;
         if r.plan.id != "single" {
             dropkit_engine::workflow::validate_portable(&r.plan)?
+        }
+        if r.plan.active().any(|a| match a {
+            Action::PdfMerge(o)
+            | Action::PdfSplit(o)
+            | Action::PdfExtract(o)
+            | Action::PdfReorder(o)
+            | Action::PdfRotate(o) => o.plain_output || o.accept_signature,
+            _ => false,
+        }) {
+            let message = if self.zh() {
+                "本次操作会生成未加密的 PDF 副本，数字签名可能失效。请确认你有权导出，并检查输出位置。"
+            } else {
+                "This operation exports unencrypted PDF copies and may invalidate digital signatures. Confirm your authorization and check the destination."
+            };
+            if !confirm(app, message.into()) {
+                return Err(Problem::new(Code::Cancelled, "PDF export declined"));
+            }
         }
         if let Action::Rename(o) = r.plan.first()?
             && o.in_place
@@ -226,6 +265,13 @@ pub fn expand(dir: &Path, recursive: bool) -> Result<Vec<PathBuf>> {
                 return Err(Problem::limit("folder scan"));
             }
             let ft = item.file_type()?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if item.metadata()?.file_attributes() & 0x400 != 0 {
+                    continue;
+                }
+            }
             if ft.is_symlink() {
                 continue;
             }

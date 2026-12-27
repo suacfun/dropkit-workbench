@@ -213,3 +213,105 @@ fn disk_failure_classification() {
     let err = dropkit_engine::Problem::from(std::io::Error::from_raw_os_error(112));
     assert_eq!(err.code, Code::DiskFull);
 }
+
+#[tokio::test]
+async fn overwrite_protects_selected_sources_and_sibling_outputs() {
+    let root = tempfile::tempdir().unwrap();
+    let q = queue(root.path(), 2);
+    let p = root.path().join("名字.png");
+    let dir = root.path().join("DropKit");
+    fs::create_dir(&dir).unwrap();
+    make(&p, 40);
+    let dst = dir.join("名字.png");
+    make(&dst, 50);
+    let keep = fs::read(&dst).unwrap();
+    q.protect_inputs(std::slice::from_ref(&dst));
+    let mut task = plan(vec![p.clone()]);
+    task.policy = Policy::Overwrite;
+    q.submit(task, None).unwrap();
+    drain(&q).await;
+    assert_eq!(
+        q.with_store(|db| db.history(0, 1)).unwrap()[0]
+            .error
+            .as_ref()
+            .unwrap()
+            .code,
+        Code::OutputConflict
+    );
+    assert_eq!(fs::read(dst).unwrap(), keep);
+    let mut batch = plan(vec![p.clone(), p.clone()]);
+    batch.policy = Policy::Overwrite;
+    batch.suffix = "-another".into();
+    q.submit(batch, None).unwrap();
+    drain(&q).await;
+    let rows = q.with_store(|db| db.history(0, 2)).unwrap();
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.status == Status::Completed)
+            .count(),
+        1
+    );
+    assert_eq!(
+        rows.iter().filter(|r| r.status == Status::Failed).count(),
+        1
+    );
+    assert_eq!(
+        image::open(dir.join("名字-another.png")).unwrap().width(),
+        40
+    );
+    assert!(p.exists());
+}
+
+#[tokio::test]
+async fn compact_updates_and_persistent_recovery() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("waiting.png");
+    make(&source, 100);
+    let q = queue(root.path(), 1);
+    q.pause(true);
+    let batch = q.submit(plan(vec![source; 400]), None).unwrap();
+    let delta = q.delta(0);
+    assert_eq!(delta.order.as_ref().unwrap().len(), 400);
+    assert_eq!(delta.updates.len(), 400);
+    let after = delta.cursor;
+    q.set_priority(&delta.updates[0].id, 5).unwrap();
+    let changed = q.delta(after);
+    assert_eq!(changed.updates.len(), 1);
+    assert!(changed.order.is_none());
+    assert!(q.delta(changed.cursor).updates.is_empty());
+    assert_eq!(q.cancel(&batch, true).unwrap(), 400);
+    assert!(q.delta(changed.cursor).order.unwrap().is_empty());
+
+    let source = root.path().join("new.png");
+    make(&source, 20);
+    q.submit(plan(vec![source]), None).unwrap();
+    let db = rusqlite::Connection::open(root.path().join("history.sqlite")).unwrap();
+    db.execute_batch("CREATE TRIGGER deny_reservation BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+    q.pause(false);
+    assert!(q.storage_error().is_some());
+    assert_eq!(q.active()[0].status, Status::Pending);
+    db.execute_batch("DROP TRIGGER deny_reservation; CREATE TRIGGER deny_completion BEFORE UPDATE ON tasks WHEN NEW.terminal=1 BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+    q.retry_storage().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while q.storage_error().is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(q.active()[0].status, Status::Completed);
+    let before = fs::read(root.path().join("DropKit/new.png")).unwrap();
+    assert!(q.retry_storage().is_err());
+    db.execute_batch("DROP TRIGGER deny_completion").unwrap();
+    q.retry_storage().unwrap();
+    assert!(q.is_idle());
+    assert_eq!(
+        q.with_store(|db| db.history(0, 1)).unwrap()[0].status,
+        Status::Completed
+    );
+    assert_eq!(root.path().join("DropKit").read_dir().unwrap().count(), 1);
+    assert_eq!(
+        fs::read(root.path().join("DropKit/new.png")).unwrap(),
+        before
+    );
+}

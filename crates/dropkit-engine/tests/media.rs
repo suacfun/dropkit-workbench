@@ -50,6 +50,31 @@ fn fixture(p: &Path, seconds: &str) {
 }
 #[test]
 fn missing_engine_and_invalid_parameters() {
+    assert!(
+        Options {
+            format: "wav".into(),
+            ..Default::default()
+        }
+        .validate_for("videoTrim")
+        .is_err()
+    );
+    assert!(
+        Options {
+            audio_codec: "anything".into(),
+            ..Default::default()
+        }
+        .validate_for("videoConvert")
+        .is_err()
+    );
+    assert!(
+        Options {
+            format: "webm".into(),
+            audio_codec: "aac".into(),
+            ..Default::default()
+        }
+        .validate_for("videoConvert")
+        .is_err()
+    );
     let d = tempfile::tempdir().unwrap();
     assert_eq!(
         Engine::detect(d.path(), None).err().unwrap().code,
@@ -133,17 +158,30 @@ fn transcode_probe_and_decode() {
             ..trim.clone()
         }),
         Gif(Options {
+            start: 0.25,
+            end: 1.25,
             width: 160,
             ..Options::gif()
         }),
     ] {
-        let accurate = matches!(&action,VideoTrim(o) if !o.fast);
+        let accurate = matches!(&action,VideoTrim(o) if !o.fast) || matches!(&action, Gif(_));
         let out = run(vec![path.clone()], action, &mut ctrl()).unwrap();
         if accurate {
             assert!((out.data["duration"].as_f64().unwrap() - 1.).abs() < 0.15)
         }
         assert!(out.output_bytes > 20)
     }
+    let opus = run(
+        vec![path.clone()],
+        VideoConvert(Options {
+            format: "mkv".into(),
+            audio_codec: "libopus".into(),
+            ..Default::default()
+        }),
+        &mut ctrl(),
+    )
+    .unwrap();
+    assert_eq!(opus.data["tracks"][0]["codec"], "opus");
     let extracted = run(
         vec![path.clone()],
         Extract(Options {
@@ -155,6 +193,16 @@ fn transcode_probe_and_decode() {
     .unwrap();
     assert_eq!(extracted.data["tracks"][0]["codec"], "aac");
     let audio = extracted.output_files[0].clone();
+    let clean = run(
+        vec![audio.clone()],
+        StripAudio(Options {
+            format: "copy".into(),
+            ..Options::audio()
+        }),
+        &mut ctrl(),
+    )
+    .unwrap();
+    assert_eq!(clean.data["tracks"][0]["codec"], "aac");
     for f in ["mp3", "wav", "flac", "ogg", "aac"] {
         let o = Options {
             format: f.into(),

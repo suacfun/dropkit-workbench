@@ -7,6 +7,7 @@ import { api } from './services'
 
 export function Preferences() {
   const [saved, mark] = useState(false)
+  const [cleared, cacheCount] = useState<number | null>(null)
   const { t } = useTranslation()
   const s = useApp((x) => x.init!.settings)
   return (
@@ -25,6 +26,19 @@ export function Preferences() {
             value={s.theme}
             options={['system', 'light', 'dark']}
             onChange={(theme) => save({ theme })}
+          />
+        </div>
+        <div className="pair">
+          <Select
+            label={t('startupPage')}
+            value={s.startupPage}
+            options={['home', 'workflow', 'queue', 'history', 'settings', 'help']}
+            onChange={(startupPage) => save({ startupPage })}
+          />
+          <Toggle
+            text={t('startMaximized')}
+            checked={s.startMaximized}
+            onChange={(startMaximized) => save({ startMaximized })}
           />
         </div>
         <div className="pair">
@@ -81,6 +95,18 @@ export function Preferences() {
         >
           {t('clearHistory')}
         </button>
+        <button
+          onClick={() =>
+            run(async () => {
+              cacheCount(await api.clearCache())
+            })
+          }
+        >
+          {t('clearCache')}
+        </button>
+        {cleared !== null && cleared > 0 && (
+          <span role="status">{t('cacheCleared', { count: cleared })}</span>
+        )}
         <p>{t('diagnosticsHint')}</p>
         <div className="row">
           <button

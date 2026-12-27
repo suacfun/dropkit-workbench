@@ -8,6 +8,7 @@ import { Select, Toggle, Issue, IconButton } from './components'
 import { useApp, run, displayName } from './store'
 import { api } from './services'
 import { bytes } from './i18n'
+import { Metadata } from './metadata'
 import { Num, type Change } from './editor'
 
 export function pageList(text: string, n: number) {
@@ -340,8 +341,7 @@ export function ResultData({ task }: { task: Task }) {
   const [copied, mark] = useState('')
   const raw = task.outcome.data
   const result = dataSchema.safeParse(raw)
-  if (!result.success || !Object.keys(result.data).length)
-    return raw ? <pre>{JSON.stringify(raw, null, 2)}</pre> : null
+  if (!result.success || !Object.keys(result.data).length) return <Metadata value={raw} />
   const d = result.data
   return (
     <>

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import type { Plan, Settings, Task, Init, Selection, Action, Preview, Request } from './types'
+import type { Delta, Plan, Settings, Task, Init, Selection, Preview, Request } from './types'
 export const api = {
   validate: (plan: Plan) => invoke<void>('validate_flow', { plan }),
   importFlow: () => invoke<Plan | null>('import_flow'),
@@ -9,15 +9,17 @@ export const api = {
   configure: (mode: 'check' | 'choose' | 'forget') => invoke<Init>('configure_media', { mode }),
   init: () => invoke<Init>('init'),
   save: (settings: Settings) => invoke<void>('save', { settings }),
+  paste: () => invoke<string[]>('paste'),
   pick: (folder = false) => invoke<string[]>('pick', { folder }),
   scan: (dir: string, recursive: boolean) => invoke<string[]>('scan', { dir, recursive }),
   output: () => invoke<string | null>('output'),
   inspect: (paths: string[]) => invoke<Selection>('inspect_files', { paths }),
-  preview: (path: string, action: Action | null) => invoke<Preview>('preview', { path, action }),
+  preview: (path: string, plan: Plan | null) => invoke<Preview>('preview', { path, plan }),
   submit: (request: Request, passwords?: Record<string, string>) =>
     invoke<string>('submit', { request, passwords }),
   mapping: (request: Request) => invoke<import('./documents').Mapping[]>('mapping', { request }),
-  active: () => invoke<Task[]>('active'),
+  active: (after: number) => invoke<Delta>('active', { after }),
+  retryStorage: () => invoke<void>('retry_storage'),
   history: (offset = 0, count = 100) => invoke<Task[]>('history', { offset, count }),
   cancel: (id: string, batch = false) => invoke<number>('cancel', { id, batch }),
   retry: (id: string, policy?: Request['policy']) => invoke<string>('retry', { id, policy }),
@@ -27,6 +29,7 @@ export const api = {
   diagnostics: () => invoke<boolean>('diagnostics'),
   priority: (id: string, value: number) => invoke<void>('priority', { id, value }),
   clear: () => invoke<boolean>('clear_history'),
+  clearCache: () => invoke<number>('clear_cache'),
   reveal: (id: string) => invoke<void>('reveal', { id }),
   quit: () => invoke<void>('quit'),
 }

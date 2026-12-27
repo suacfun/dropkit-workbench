@@ -1,5 +1,5 @@
 import { Changes, FileFields, PdfFields, pageList, useMapping } from './documents'
-import { MediaFields } from './media'
+import { MediaFields, mediaIssue } from './media'
 import { useState, useEffect, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useForm } from 'react-hook-form'
@@ -60,8 +60,12 @@ function ImageFields({
     tool = action.tool
   const files = useApp((s) => s.files)
   const alpha = files.some((f) => f.properties?.alpha === true)
-  const jpeg =
+  const jpegOut =
     o.format === 'jpeg' || (o.format === 'keep' && files.some((f) => f.mime === 'image/jpeg'))
+  const webpOut =
+    o.format === 'webp' || (o.format === 'keep' && files.some((f) => f.mime === 'image/webp'))
+  const losslessWebp = !!o.webpLossless || tool === 'stripImage'
+  const lossy = jpegOut || (webpOut && !losslessWebp)
   const bg = o.format === 'jpeg' || o.format === 'bmp'
   function sync(v: string, width: number) {
     if (v !== 'free') {
@@ -141,11 +145,21 @@ function ImageFields({
           options={['keep', 'png', 'jpeg', 'webp', 'bmp']}
           onChange={(v) => {
             change('format', v)
-            if (v !== 'jpeg') change('targetKb', null)
+            if (v !== 'jpeg' && v !== 'webp') change('targetKb', null)
           }}
         />
       )}
-      {jpeg ? (
+      {webpOut && tool !== 'stripImage' && (
+        <Toggle
+          text={t('webpLossless')}
+          checked={!!o.webpLossless}
+          onChange={(v) => {
+            change('webpLossless', v)
+            if (v) change('targetKb', null)
+          }}
+        />
+      )}
+      {lossy ? (
         <label>
           {t('quality')} · {o.quality}
           <input
@@ -174,7 +188,7 @@ function ImageFields({
       )}
       {advanced && (
         <>
-          {o.format === 'jpeg' && (
+          {(o.format === 'jpeg' || (o.format === 'webp' && !o.webpLossless)) && (
             <>
               <label>
                 {t('targetKb')}
@@ -231,18 +245,20 @@ function normalize(a: Action): Action {
     return { ...a, options: { ...a.options, background: '#ffffff' } }
   return a
 }
-function ImagePreview({ action }: { action: Action }) {
+function ImagePreview({ plan, disabled }: { plan: Plan; disabled: boolean }) {
   const { t } = useTranslation()
   const path = useApp((s) => s.files[0]?.path)
-  const [result, put] = useState<Preview>()
+  const [original, showOriginal] = useState<Preview>()
+  const [encoded, put] = useState<{ signature: string; preview: Preview }>()
+  const signature = JSON.stringify(plan.steps)
+  const result = encoded?.signature === signature ? encoded.preview : original
   const [busy, loading] = useState(false)
   useEffect(() => {
     let live = true
-    put(undefined)
     if (path)
       void run(async () => {
         const r = await api.preview(path, null)
-        if (live) put(r)
+        if (live) showOriginal(r)
       })
     return () => {
       live = false
@@ -269,13 +285,13 @@ function ImagePreview({ action }: { action: Action }) {
       </div>
       <button
         type="button"
-        disabled={busy || !path}
+        disabled={disabled || busy || !path}
         onClick={() =>
           run(async () => {
             if (!path) return
             loading(true)
             try {
-              put(await api.preview(path, normalize(action)))
+              put({ signature, preview: await api.preview(path, plan) })
             } finally {
               loading(false)
             }
@@ -323,25 +339,31 @@ export function Runner({
     plan: { ...plan, steps: plan.steps.map((s) => ({ ...s, action: normalize(s.action) })) },
     files: files.map((f) => f.path),
     directory: inPlace || readOnly ? null : dir,
-    policy: inPlace || readOnly ? ('number' as const) : policy,
+    policy: inPlace || readOnly || (map && policy === 'overwrite') ? ('number' as const) : policy,
     suffix: isFileTool ? '' : suffix,
     priority: priority === 'normal' ? 0 : priority === 'high' ? 3 : -3,
   }
   const mapping = useMapping(map && compatible && files.length ? request : undefined)
+  const mediaError = mediaIssue(plan, init.media, files)
+  const requiresPair = first?.tool === 'audioJoin' || first?.tool === 'pdfMerge'
   const reason = !files.length
     ? t('empty')
-    : !compatible
-      ? t('incompatible')
-      : (invalid ??
-        (locked.some((f) => !passwords[f.path])
-          ? t('Encrypted')
-          : mapping?.err
-            ? t(mapping.err.code)
-            : mapping && !mapping.rows
-              ? t('loading')
-              : inPlace && mapping?.rows?.every((m) => m.source === m.target)
-                ? t('unchanged')
-                : ''))
+    : mediaError
+      ? t(mediaError)
+      : !compatible
+        ? t('incompatible')
+        : requiresPair && files.length < 2
+          ? t('needsTwo')
+          : (invalid ??
+            (locked.some((f) => !passwords[f.path])
+              ? t('Encrypted')
+              : mapping?.err
+                ? t(mapping.err.code)
+                : mapping && !mapping.rows
+                  ? t('loading')
+                  : inPlace && mapping?.rows?.every((m) => m.source === m.target)
+                    ? t('unchanged')
+                    : ''))
   async function submit(immediate: boolean) {
     if (busy || reason) return
     toggle(true)
@@ -384,13 +406,14 @@ export function Runner({
           <section className="panel stack">
             <h2>{t('output')}</h2>
             {first && spec?.preview && compatible && files.length > 0 && (
-              <ImagePreview key={JSON.stringify(first) + files[0]?.path} action={first} />
+              <ImagePreview key={files[0]?.path} plan={request.plan} disabled={!!reason} />
             )}
             {readOnly && <p>{t('readOnly')}</p>}
             {!readOnly && !inPlace && (
               <Destination
                 directory={dir}
-                policy={policy}
+                policy={request.policy}
+                allowOverwrite={!map}
                 change={(d, p) => {
                   directory(d)
                   conflict(p)
@@ -502,7 +525,12 @@ export function Editor({ spec, action }: { spec: Spec; action: Action }) {
       >
         <div className="row between">
           <h2>{t('options')}</h2>
-          <Toggle text={t('advanced')} checked={advanced} onChange={show} />
+          {(spec.category === 'image' ||
+            spec.category === 'video' ||
+            spec.category === 'audio' ||
+            spec.id === 'rename') && (
+            <Toggle text={t('advanced')} checked={advanced} onChange={show} />
+          )}
         </div>
         {!!names.length && (
           <Select

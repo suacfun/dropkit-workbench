@@ -1,0 +1,6 @@
+DropKit
+Copyright 2026 DropKit contributors
+
+The application code is distributed under the Apache License, Version 2.0.
+See THIRD_PARTY_NOTICES.txt for additional notices and source locations.
+The installer does not include FFmpeg, FFprobe or the WebView2 runtime.

@@ -3,6 +3,11 @@ use std::sync::{
     Arc,
     atomic::{AtomicU8, Ordering},
 };
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 pub type Secrets = std::collections::HashMap<std::path::PathBuf, zeroize::Zeroizing<String>>;
 type Listener = dyn Fn(usize, &str, Option<f64>) + Send + Sync;
 /// 0 = running, 1 = cancelled, 2 = irreversible publication has begun.
@@ -13,7 +18,8 @@ pub struct Control {
     pub step: usize,
     pub secrets: Arc<Secrets>,
     pub(crate) sequence: usize,
-    pub(crate) protected: Arc<Vec<std::path::PathBuf>>,
+    pub(crate) sources: Arc<Mutex<HashSet<String>>>,
+    pub(crate) destinations: Arc<Mutex<HashSet<String>>>,
     pub(crate) stamps: Arc<Vec<Result<crate::paths::Stamp>>>,
     pub(crate) id: Option<String>,
 }
@@ -30,10 +36,51 @@ impl Control {
             step: 0,
             secrets: Arc::default(),
             sequence: 0,
-            protected: Arc::default(),
+            sources: Arc::default(),
+            destinations: Arc::default(),
             stamps: Arc::default(),
             id: None,
         }
+    }
+    /// An explicit overwrite can replace a prior result, never another selected
+    /// source or a sibling task's output in the same batch.
+    pub(crate) fn publish(
+        &self,
+        tmp: &Path,
+        dir: &Path,
+        name: &str,
+        req: &crate::model::Request,
+    ) -> Result<Option<PathBuf>> {
+        use crate::{model::Policy, paths};
+        if req.policy != Policy::Overwrite {
+            return paths::publish(tmp, dir, name, req.policy, &req.files);
+        }
+        paths::valid_leaf(name)?;
+        paths::validate_path(dir)?;
+        let dst = dir.join(name);
+        let key = if dst.try_exists()? {
+            paths::validate_path(&dst)?;
+            paths::key(&dst.canonicalize()?)
+        } else {
+            paths::key(&dir.canonicalize()?.join(name))
+        };
+        let inputs = self.sources.lock().unwrap_or_else(|p| p.into_inner());
+        if inputs.contains(&key)
+            || inputs.contains(&paths::key(&dst))
+            || !self
+                .destinations
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(key)
+        {
+            return Err(Problem::new(
+                Code::OutputConflict,
+                "input or sibling result protected",
+            ));
+        }
+        let result = paths::publish(tmp, dir, name, req.policy, &req.files);
+        drop(inputs);
+        result
     }
     pub fn password(&self, p: &std::path::Path) -> Option<&str> {
         self.secrets.get(p).map(|s| s.as_str())

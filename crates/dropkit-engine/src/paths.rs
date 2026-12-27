@@ -39,7 +39,7 @@ pub fn check_len(p: &Path) -> Result<()> {
     }
     Ok(())
 }
-pub fn validate_path(p: &Path) -> Result<()> {
+pub fn validate_local(p: &Path) -> Result<()> {
     check_len(p)?;
     if !p.is_absolute() {
         return Err(Problem::invalid("absolute path required"));
@@ -61,6 +61,11 @@ pub fn validate_path(p: &Path) -> Result<()> {
             _ => return Err(Problem::invalid("local paths without traversal only")),
         }
     }
+    Ok(())
+}
+
+pub fn validate_path(p: &Path) -> Result<()> {
+    validate_local(p)?;
     for a in p.ancestors() {
         let md = fs::symlink_metadata(a)?;
         #[cfg(windows)]
@@ -182,7 +187,6 @@ pub fn publish(
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
-    let canonical = dir.canonicalize()?;
     for n in 0..10000 {
         let candidate = if n == 0 {
             name.to_owned()
@@ -203,10 +207,11 @@ pub fn publish(
                 }
                 Policy::Overwrite => {
                     validate_path(&dst)?;
+                    let canonical = dst.canonicalize()?;
                     if !dst.is_file()
                         || protected.iter().any(|p| {
                             p.canonicalize()
-                                .map_or(true, |p| key(&p) == key(&canonical.join(&candidate)))
+                                .map_or(true, |p| key(&p) == key(&canonical))
                         })
                     {
                         return Err(Problem::new(
@@ -222,50 +227,6 @@ pub fn publish(
         }
     }
     Err(Problem::new(Code::OutputConflict, "too many conflicts"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn filenames() {
-        for bad in [
-            "", "..", "CON.txt", "aux", "lPt1.PDF", "COM²", "..\\x", "x:secret", "a.", "a ", "a/b",
-            "x?",
-        ] {
-            assert!(valid_leaf(bad).is_err(), "{bad}")
-        }
-        valid_leaf("中文 图像.png").unwrap();
-    }
-    #[test]
-    fn disk_pressure() {
-        assert_eq!(check_space(100, 99).unwrap_err().code, Code::DiskFull);
-    }
-    #[test]
-    fn no_clobber() {
-        let d = tempfile::tempdir().unwrap();
-        let p = d.path();
-        let src = p.join("a.txt");
-        let t = p.join("tmp");
-        fs::write(&src, "a").unwrap();
-        fs::write(&t, "b").unwrap();
-        assert!(
-            publish(
-                &t,
-                p,
-                "a.txt",
-                Policy::Overwrite,
-                std::slice::from_ref(&src)
-            )
-            .is_err()
-        );
-        assert_eq!(publish(&t, p, "a.txt", Policy::Skip, &[]).unwrap(), None);
-        assert_eq!(
-            publish(&t, p, "a.txt", Policy::Number, &[]).unwrap(),
-            Some(p.join("a (1).txt"))
-        );
-        assert_eq!(fs::read(src).unwrap(), b"a")
-    }
 }
 
 /// Recover only private, flat stage files tied to an interrupted task. Never recurse.
@@ -318,4 +279,48 @@ pub fn recover_stage(task: &crate::model::Task) -> Result<()> {
     fs::remove_file(marker)?;
     fs::remove_dir(stage)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn filenames() {
+        for bad in [
+            "", "..", "CON.txt", "aux", "lPt1.PDF", "COM²", "..\\x", "x:secret", "a.", "a ", "a/b",
+            "x?",
+        ] {
+            assert!(valid_leaf(bad).is_err(), "{bad}")
+        }
+        valid_leaf("中文 图像.png").unwrap();
+    }
+    #[test]
+    fn disk_pressure() {
+        assert_eq!(check_space(100, 99).unwrap_err().code, Code::DiskFull);
+    }
+    #[test]
+    fn no_clobber() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let src = p.join("a.txt");
+        let t = p.join("tmp");
+        fs::write(&src, "a").unwrap();
+        fs::write(&t, "b").unwrap();
+        assert!(
+            publish(
+                &t,
+                p,
+                "a.txt",
+                Policy::Overwrite,
+                std::slice::from_ref(&src)
+            )
+            .is_err()
+        );
+        assert_eq!(publish(&t, p, "a.txt", Policy::Skip, &[]).unwrap(), None);
+        assert_eq!(
+            publish(&t, p, "a.txt", Policy::Number, &[]).unwrap(),
+            Some(p.join("a (1).txt"))
+        );
+        assert_eq!(fs::read(src).unwrap(), b"a")
+    }
 }

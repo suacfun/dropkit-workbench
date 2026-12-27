@@ -83,7 +83,16 @@ export function Select<T extends string>({
   return (
     <label>
       {label}
-      <select value={value} onChange={(e) => onChange(e.target.value as T)}>
+      <select
+        value={options.includes(value) ? value : ''}
+        aria-invalid={!options.includes(value) || undefined}
+        onChange={(e) => onChange(e.target.value as T)}
+      >
+        {!options.includes(value) && (
+          <option value="" disabled>
+            {t('chooseSupported')}
+          </option>
+        )}
         {options.map((o) => (
           <option key={o} value={o}>
             {raw ? o : t(o, { defaultValue: o })}
@@ -117,9 +126,11 @@ export function Destination({
   directory,
   policy,
   change,
+  allowOverwrite = true,
 }: {
   directory: string | null
   policy: Policy
+  allowOverwrite?: boolean
   change: (d: string | null, p: Policy) => void
 }) {
   const { t } = useTranslation()
@@ -150,7 +161,9 @@ export function Destination({
       <Select
         label={t('conflict')}
         value={policy}
-        options={['number', 'skip', 'ask', 'overwrite']}
+        options={
+          allowOverwrite ? ['number', 'skip', 'ask', 'overwrite'] : ['number', 'skip', 'ask']
+        }
         onChange={(p) => change(directory, p)}
       />
     </>

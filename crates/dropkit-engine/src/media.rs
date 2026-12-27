@@ -38,6 +38,61 @@ pub struct Identity {
     pub ffprobe_hash: String,
 }
 #[derive(Debug, Clone, Serialize)]
+pub struct VideoFormat {
+    pub name: String,
+    pub video: Vec<String>,
+    pub audio: Vec<String>,
+}
+fn audio_encoders(container: &str) -> &'static [&'static str] {
+    match container {
+        "mp4" => &["aac", "libmp3lame"],
+        "mov" => &["aac", "pcm_s16le"],
+        "mkv" => &[
+            "aac",
+            "libopus",
+            "flac",
+            "libvorbis",
+            "libmp3lame",
+            "pcm_s16le",
+        ],
+        "webm" => &["libopus", "libvorbis"],
+        _ => &[],
+    }
+}
+fn muxer(fmt: &str) -> &str {
+    match fmt {
+        "mkv" | "mka" => "matroska",
+        "aac" => "adts",
+        "m4a" => "ipod",
+        _ => fmt,
+    }
+}
+fn video_formats(encoders: &BTreeSet<String>, muxers: &BTreeSet<String>) -> Vec<VideoFormat> {
+    ["mp4", "mov", "mkv", "webm"]
+        .into_iter()
+        .filter(|fmt| muxers.contains(muxer(fmt)))
+        .map(|fmt| VideoFormat {
+            name: fmt.into(),
+            video: VIDEO
+                .iter()
+                .copied()
+                .filter(|enc| {
+                    encoders.contains(*enc)
+                        && (fmt == "mkv" || (fmt == "webm") == (*enc == "libvpx-vp9"))
+                })
+                .map(str::to_owned)
+                .collect(),
+            audio: audio_encoders(fmt)
+                .iter()
+                .copied()
+                .filter(|enc| encoders.contains(*enc))
+                .map(str::to_owned)
+                .collect(),
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
     pub identity: Identity,
@@ -45,6 +100,8 @@ pub struct Capabilities {
     pub ffprobe: String,
     pub encoders: BTreeSet<String>,
     pub audio_formats: Vec<String>,
+    pub video_formats: Vec<VideoFormat>,
+    pub muxers: BTreeSet<String>,
     pub video_encoders: Vec<String>,
     pub gif: bool,
 }
@@ -151,8 +208,21 @@ impl Engine {
             })
             .collect::<BTreeSet<_>>();
         let filters = query(&ffmpeg, &["-hide_banner", "-filters"])?;
+        let muxers = query(&ffmpeg, &["-hide_banner", "-muxers"])?
+            .lines()
+            .filter_map(|ln| {
+                let mut fields = ln.split_whitespace();
+                let flags = fields.next()?;
+                let name = fields.next()?;
+                (flags == "E" && name != "=").then(|| name.to_owned())
+            })
+            .collect::<BTreeSet<_>>();
+        let video_formats = video_formats(&encoders, &muxers);
         let gif = encoders.contains("gif")
-            && ["palettegen", "paletteuse", "fps", "scale", "split"]
+            && encoders.contains("png")
+            && muxers.contains("gif")
+            && muxers.contains("image2pipe")
+            && ["palettegen", "paletteuse", "fps", "scale"]
                 .iter()
                 .all(|s| {
                     filters
@@ -161,7 +231,7 @@ impl Engine {
                 });
         let audio_formats = AUDIO
             .iter()
-            .filter(|(_, e)| encoders.contains(*e))
+            .filter(|(f, e)| encoders.contains(*e) && muxers.contains(muxer(f)))
             .map(|(x, _)| x.to_string())
             .collect();
         let video_encoders = VIDEO
@@ -180,6 +250,8 @@ impl Engine {
                 encoders,
                 audio_formats,
                 video_encoders,
+                video_formats,
+                muxers,
                 gif,
             },
         })
@@ -274,6 +346,7 @@ impl Engine {
 pub struct Options {
     pub format: String,
     pub codec: String,
+    pub audio_codec: String,
     pub quality: String,
     pub crf: u8,
     pub preset: String,
@@ -297,6 +370,7 @@ impl Default for Options {
         Self {
             format: "mp4".into(),
             codec: "auto".into(),
+            audio_codec: "auto".into(),
             quality: "balanced".into(),
             crf: 23,
             preset: "medium".into(),
@@ -324,6 +398,8 @@ impl Options {
         ]
         .contains(&self.format.as_str())
             || (self.codec != "auto" && !VIDEO.contains(&self.codec.as_str()))
+            || (self.audio_codec != "auto"
+                && !audio_encoders(&self.format).contains(&self.audio_codec.as_str()))
             || !["high", "balanced", "small", "custom"].contains(&self.quality.as_str())
             || !["fast", "medium", "slow", "veryfast"].contains(&self.preset.as_str())
             || !["sierra2_4a", "bayer", "none", "floyd_steinberg"].contains(&self.dither.as_str())
@@ -342,6 +418,34 @@ impl Options {
             || !(0.0..=8.).contains(&self.volume)
         {
             return Err(Problem::invalid("media options"));
+        }
+        Ok(())
+    }
+    pub fn validate_for(&self, tool: &str) -> Result<()> {
+        self.validate()?;
+        let ok = match tool {
+            "videoConvert" | "videoCompress" | "videoTrim" => {
+                !audio_encoders(&self.format).is_empty()
+                    && (self.codec == "auto"
+                        || self.format == "mkv"
+                        || (self.format == "webm") == (self.codec == "libvpx-vp9"))
+            }
+            "gif" => {
+                self.format == "gif"
+                    && (16..=1920).contains(&self.width)
+                    && (1..=60).contains(&self.fps)
+            }
+            "volume" | "audioJoin" | "audioConvert" | "stripAudio" | "audioTrim" | "extract" => {
+                AUDIO.iter().any(|(f, _)| *f == self.format)
+                    || (matches!(tool, "extract" | "stripAudio") && self.format == "copy")
+            }
+            _ => false,
+        };
+        if !ok || (tool == "audioJoin" && self.track != 0) || (self.fast && tool != "videoTrim") {
+            return Err(Problem::new(
+                Code::Incompatible,
+                "container, encoder or mode",
+            ));
         }
         Ok(())
     }
@@ -403,7 +507,7 @@ impl Engine {
         o: &Options,
         ctx: &Control,
     ) -> Result<(PathBuf, Vec<String>, Value)> {
-        o.validate()?;
+        o.validate_for(tool)?;
         let mut warnings = vec![];
         ctx.update("probe", None)?;
         let path = &inputs[0];
@@ -433,8 +537,12 @@ impl Engine {
             "audioConvert" | "audioTrim" | "extract" | "audioJoin" | "volume" | "stripAudio"
         );
         let mut ext = o.format.clone();
-        if fast && start > 0. {
+        if (fast || tool == "gif") && start > 0. {
             add(&mut a, &["-ss", &start.to_string()])
+        }
+        if tool == "gif" && length > 0. {
+            // Restrict the input before palettegen buffers frames for the whole clip.
+            add(&mut a, &["-t", &length.to_string()]);
         }
         input(&mut a, path);
         if tool == "audioJoin" {
@@ -450,7 +558,7 @@ impl Engine {
                 input(&mut a, p)
             }
         }
-        if !fast && start > 0. {
+        if !fast && tool != "gif" && start > 0. {
             add(&mut a, &["-ss", &start.to_string()])
         }
         if trim && o.end > 0. {
@@ -475,7 +583,7 @@ impl Engine {
                 add(&mut a, &["-map", &track])
             }
             add(&mut a, &["-vn", "-sn", "-dn"]);
-            if o.format == "copy" && tool == "extract" {
+            if o.format == "copy" && matches!(tool, "extract" | "stripAudio") {
                 ext = match meta["tracks"][o.track as usize]["codec"].as_str() {
                     Some("aac") => "m4a",
                     Some("mp3") => "mp3",
@@ -513,10 +621,14 @@ impl Engine {
             {
                 return Err(Problem::invalid("GIF: 90 s, 1920 px, 60 fps"));
             }
-            let filter = format!(
-                "fps={},scale={}:-1:flags=lanczos,split[x][y];[x]palettegen=max_colors={}[p];[y][p]paletteuse=dither={}",
-                o.fps, o.width, o.colors, o.dither
-            );
+            if meta["hdr"] == true && !o.allow_hdr_loss {
+                return Err(Problem::new(Code::ColorProfile, "HDR to 8 bit GIF"));
+            }
+            // Two bounded passes keep palette generation from buffering the full
+            // clip. The palette is owned by the same per-task staging directory.
+            let common = format!("fps={},scale={}:-1:flags=lanczos", o.fps, o.width);
+            let palette = dest.with_extension("palette.png");
+            let filter = format!("{common},palettegen=max_colors={}", o.colors);
             add(
                 &mut a,
                 &[
@@ -526,6 +638,54 @@ impl Engine {
                     "-sn",
                     "-vf",
                     &filter,
+                    "-frames:v",
+                    "1",
+                    "-threads",
+                    "2",
+                    "-c:v",
+                    "png",
+                    "-f",
+                    "image2pipe",
+                ],
+            );
+            a.push(palette.as_os_str().into());
+            ctx.update("palette", None)?;
+            process::run(&self.ffmpeg, &a, ctx, TIMEOUT, Some(("palette", length)))?;
+            let _palette = paths::file(&palette)?;
+            a = base();
+            if start > 0. {
+                add(&mut a, &["-ss", &start.to_string()]);
+            }
+            add(&mut a, &["-t", &length.to_string()]);
+            input(&mut a, path);
+            add(
+                &mut a,
+                &[
+                    "-protocol_whitelist",
+                    "file",
+                    "-f",
+                    "image2pipe",
+                    "-c:v",
+                    "png",
+                    "-i",
+                ],
+            );
+            a.push(palette.as_os_str().into());
+            let graph = format!(
+                "[0:V:0]{common}[x];[x][1:v:0]paletteuse=dither={}[out]",
+                o.dither
+            );
+            add(
+                &mut a,
+                &[
+                    "-filter_complex",
+                    &graph,
+                    "-map",
+                    "[out]",
+                    "-map_metadata",
+                    "-1",
+                    "-an",
+                    "-sn",
                     "-loop",
                     &o.loops.to_string(),
                 ],
@@ -559,7 +719,14 @@ impl Engine {
                     return Err(Problem::new(Code::ColorProfile, "HDR to 8 bit"));
                 }
                 let enc = if o.codec == "auto" {
-                    if webm { "libvpx-vp9" } else { "libx264" }
+                    self.caps
+                        .video_encoders
+                        .iter()
+                        .find(|enc| o.format == "mkv" || webm == (*enc == "libvpx-vp9"))
+                        .ok_or_else(|| {
+                            Problem::new(Code::UnsupportedFormat, "no compatible video encoder")
+                        })?
+                        .as_str()
                 } else {
                     &o.codec
                 };
@@ -614,23 +781,39 @@ impl Engine {
                     add(&mut a, &["-r", &o.fps.to_string()])
                 }
                 if sound > 0 {
-                    let codec = if webm { "libopus" } else { "aac" };
+                    let codec = if o.audio_codec == "auto" {
+                        audio_encoders(&o.format)
+                            .iter()
+                            .copied()
+                            .find(|enc| self.caps.encoders.contains(*enc))
+                            .ok_or_else(|| {
+                                Problem::new(Code::Unavailable, "no compatible audio encoder")
+                            })?
+                    } else {
+                        &o.audio_codec
+                    };
                     self.require(codec)?;
-                    add(
-                        &mut a,
-                        &["-c:a", codec, "-b:a", &format!("{}k", o.audio_kbps)],
-                    );
+                    add(&mut a, &["-c:a", codec]);
+                    if !matches!(codec, "flac" | "pcm_s16le") {
+                        add(&mut a, &["-b:a", &format!("{}k", o.audio_kbps)]);
+                    }
                 }
                 if o.format == "mp4" {
                     add(&mut a, &["-movflags", "+faststart"])
                 }
             }
         }
+        if !self.caps.muxers.contains(muxer(&ext)) {
+            return Err(Problem::new(
+                Code::Unavailable,
+                "container writer unavailable",
+            ));
+        }
         let out = dest.with_extension(&ext);
         add(&mut a, &["-threads", "3"]);
         a.push(out.clone().into_os_string());
         ctx.update("encode", None)?;
-        process::run(&self.ffmpeg, &a, ctx, TIMEOUT, Some(length))?;
+        process::run(&self.ffmpeg, &a, ctx, TIMEOUT, Some(("encode", length)))?;
         ctx.update("verify", None)?;
         let (output_kind, details) = self.probe(&out, ctx)?;
         if output_kind != if audio { Kind::Audio } else { Kind::Video }
@@ -645,7 +828,13 @@ impl Engine {
             &mut check,
             &["-map", "0:V?", "-map", "0:a?", "-f", "null", "-"],
         );
-        process::run(&self.ffmpeg, &check, ctx, TIMEOUT, None)?;
+        process::run(
+            &self.ffmpeg,
+            &check,
+            ctx,
+            TIMEOUT,
+            Some(("verify", details["duration"].as_f64().unwrap_or(0.))),
+        )?;
         Ok((out, warnings, details))
     }
 }

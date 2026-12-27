@@ -1,0 +1,78 @@
+name: Bug report
+description: Something does not work or produced a wrong result
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove personal paths, file names and contents before posting. Security issues belong in a private advisory, see SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: DropKit version / commit
+      placeholder: 0.5.0-alpha.1 or the commit hash
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version
+      options:
+        - Windows 11
+        - Windows 10 22H2
+        - Other (describe below)
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Images
+        - Video / audio (FFmpeg)
+        - PDF
+        - File tools
+        - Workflows
+        - Queue / history
+        - Settings / UI / localization
+        - Installation / build
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use generated test files when possible and describe them.
+      placeholder: |
+        1. Drop a 640x360 PNG
+        2. Pick ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result / error code
+      description: Include the status, error code, warnings and whether the original file changed. A redacted diagnostics JSON (Settings → Privacy → Export diagnostics) helps.
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Media engine version/flags (if FFmpeg is involved), screenshots, frequency.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed personal paths, names and private file contents from this report.
+          required: true

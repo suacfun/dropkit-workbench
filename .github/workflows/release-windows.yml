@@ -1,0 +1,37 @@
+name: Windows candidate artifact
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: candidate-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  candidate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: rustup update stable --no-self-update
+      - run: rustup component add rustfmt clippy
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: cargo test --workspace --locked
+      - name: Build unsigned installer, portable ZIP and checksums
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+      - name: Show checksums file
+        shell: pwsh
+        run: Get-Content -Raw (Get-ChildItem artifacts -Recurse -Filter SHA256SUMS.txt | Select-Object -First 1).FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dropkit-windows-x64-unsigned
+          path: artifacts/**
+          if-no-files-found: error

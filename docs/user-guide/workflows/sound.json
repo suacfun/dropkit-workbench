@@ -11,6 +11,7 @@
           "options": {
             "format": "copy",
             "codec": "auto",
+            "audioCodec": "auto",
             "quality": "balanced",
             "crf": 23,
             "preset": "medium",
@@ -38,6 +39,7 @@
           "options": {
             "format": "mp3",
             "codec": "auto",
+            "audioCodec": "auto",
             "quality": "balanced",
             "crf": 23,
             "preset": "medium",

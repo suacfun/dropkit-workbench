@@ -21,7 +21,8 @@
             "background": null,
             "keepExif": false,
             "allowColorLoss": false,
-            "targetKb": null
+            "targetKb": null,
+            "webpLossless": false
           }
         }
       },
@@ -42,7 +43,8 @@
             "background": null,
             "keepExif": false,
             "allowColorLoss": false,
-            "targetKb": null
+            "targetKb": null,
+            "webpLossless": false
           }
         }
       },
@@ -63,7 +65,8 @@
             "background": null,
             "keepExif": false,
             "allowColorLoss": false,
-            "targetKb": null
+            "targetKb": null,
+            "webpLossless": true
           }
         }
       },
@@ -84,7 +87,8 @@
             "background": null,
             "keepExif": false,
             "allowColorLoss": false,
-            "targetKb": null
+            "targetKb": null,
+            "webpLossless": true
           }
         }
       }

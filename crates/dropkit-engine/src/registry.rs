@@ -110,7 +110,7 @@ impl Action {
             | Action::AudioTrim(o)
             | Action::AudioJoin(o)
             | Action::Volume(o)
-            | Action::StripAudio(o) => o.validate(),
+            | Action::StripAudio(o) => o.validate_for(self.id()),
             Self::Convert(o) | Self::Compress(o) | Self::Resize(o) | Self::StripImage(o) => {
                 o.validate()
             }
@@ -276,16 +276,21 @@ pub fn registry() -> Vec<Spec> {
         if spec.engine == "ffmpeg" {
             spec.available = media::engine().is_ok_and(|m| {
                 let caps = &m.caps;
-                let fmt = if spec.category == "audio" || spec.id == "extract" {
-                    caps.audio_formats.first().cloned()
+                let fmt = if spec.id == "stripAudio" {
+                    Some("copy".into())
+                } else if spec.category == "audio" || spec.id == "extract" {
+                    caps.audio_formats
+                        .first()
+                        .cloned()
+                        .or_else(|| (spec.id == "extract").then(|| "copy".into()))
                 } else if spec.id == "gif" {
                     caps.gif.then(|| "gif".into())
-                } else if caps.video_encoders.iter().any(|s| s == "libx264") {
-                    Some("mp4".into())
-                } else if caps.video_encoders.iter().any(|s| s == "libvpx-vp9") {
-                    Some("webm".into())
                 } else {
-                    None
+                    caps.video_formats
+                        .iter()
+                        .find(|fmt| !fmt.video.is_empty() && !fmt.audio.is_empty())
+                        .or_else(|| caps.video_formats.iter().find(|fmt| !fmt.video.is_empty()))
+                        .map(|fmt| fmt.name.clone())
                 };
                 if let Some(fmt) = fmt {
                     match &mut spec.defaults {

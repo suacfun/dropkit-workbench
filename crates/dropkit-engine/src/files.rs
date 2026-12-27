@@ -6,7 +6,6 @@ use crate::{
     paths::{self, Stamp},
     registry::Action,
 };
-use chrono::{DateTime, Local};
 use md5::Md5;
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -19,6 +18,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 const BLOCK: usize = 256 * 1024;
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -131,6 +131,15 @@ impl Options {
         ))
     }
     pub fn changed(&self, p: &Path, num: usize, re: Option<&Regex>) -> Result<String> {
+        self.changed_with_date(p, p, num, re)
+    }
+    pub(crate) fn changed_with_date(
+        &self,
+        original: &Path,
+        p: &Path,
+        num: usize,
+        re: Option<&Regex>,
+    ) -> Result<String> {
         let mut stem = p
             .file_stem()
             .and_then(|s| s.to_str())
@@ -145,7 +154,7 @@ impl Options {
             .into_owned();
         }
         let date = if self.date {
-            format!("{}-", date(p, false)?)
+            format!("{}-", date(original, false)?)
         } else {
             String::new()
         };
@@ -180,9 +189,10 @@ impl Options {
 fn date(p: &Path, created: bool) -> Result<String> {
     let m = p.metadata()?;
     let clock = if created { m.created()? } else { m.modified()? };
-    Ok(DateTime::<Local>::from(clock)
-        .format("%Y-%m-%d")
-        .to_string())
+    let instant = OffsetDateTime::from(clock);
+    let local = UtcOffset::local_offset_at(instant)
+        .map_err(|_| Problem::invalid("local time zone unavailable"))?;
+    Ok(instant.to_offset(local).date().to_string())
 }
 fn hash(p: &Path, alg: Algorithm, ctx: &Control, report: bool) -> Result<String> {
     let mut f = paths::file(p)?;
@@ -345,7 +355,7 @@ fn checksum(req: &Request, o: &Options, stamps: &[Stamp], ctx: &Control) -> Resu
         let path = tmp.into_temp_path();
         ctx.commit()?;
         let name = format!("checksums-{:?}.txt", o.algorithm);
-        if let Some(dst) = paths::publish(&path, &root, &name, req.policy, &req.files)? {
+        if let Some(dst) = ctx.publish(&path, &root, &name, req)? {
             result.output_files.push(dst);
             result.output_bytes = manifest.len() as u64;
         } else {
@@ -559,11 +569,14 @@ fn apply_map(map: &[Mapping], stamps: &[Stamp], ctx: &Control) -> Result<Outcome
             } else {
                 (&temps[i], &m.target)
             };
-            if let Err(e) = paths::move_new(from, to) {
+            if let Err(e) = stamps[i]
+                .check(from)
+                .and_then(|_| paths::move_new(from, to).map_err(Problem::from))
+            {
                 if !inversions(&ops) {
                     return Err(Problem::new(Code::PartialCommit, journal.to_string_lossy()));
                 }
-                return Err(e.into());
+                return Err(e);
             }
             ops.push((from.clone(), to.clone()));
         }

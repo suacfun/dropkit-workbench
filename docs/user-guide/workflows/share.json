@@ -11,6 +11,7 @@
           "options": {
             "format": "mp4",
             "codec": "auto",
+            "audioCodec": "auto",
             "quality": "balanced",
             "crf": 23,
             "preset": "medium",
@@ -38,6 +39,7 @@
           "options": {
             "format": "mp4",
             "codec": "auto",
+            "audioCodec": "auto",
             "quality": "high",
             "crf": 23,
             "preset": "medium",
@@ -65,6 +67,7 @@
           "options": {
             "format": "mp4",
             "codec": "auto",
+            "audioCodec": "auto",
             "quality": "balanced",
             "crf": 23,
             "preset": "medium",

@@ -672,6 +672,10 @@
           "default": false,
           "type": "boolean"
         },
+        "webpLossless": {
+          "default": false,
+          "type": "boolean"
+        },
         "width": {
           "default": 1920,
           "format": "uint32",
@@ -703,6 +707,10 @@
         "allowHdrLoss": {
           "default": false,
           "type": "boolean"
+        },
+        "audioCodec": {
+          "default": "auto",
+          "type": "string"
         },
         "audioKbps": {
           "default": 160,

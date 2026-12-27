@@ -120,6 +120,8 @@ export interface Settings {
   favorites: string[]
   presets: Record<string, Action>
   workflows: Plan[]
+  startupPage: string
+  startMaximized: boolean
 }
 export interface Media {
   identity: { directory: string; ffmpegHash: string; ffprobeHash: string }
@@ -127,6 +129,8 @@ export interface Media {
   ffprobe: string
   encoders: string[]
   videoEncoders: string[]
+  videoFormats: { name: string; video: string[]; audio: string[] }[]
+  muxers: string[]
   audioFormats: string[]
   gif: boolean
 }
@@ -142,3 +146,10 @@ export interface Preview {
   data?: Record<string, unknown>
 }
 export type Selection = { files: FileInfo[]; folders: string[] }
+
+export interface Delta {
+  cursor: number
+  order: string[] | null
+  updates: Task[]
+  storageError: Problem | null
+}

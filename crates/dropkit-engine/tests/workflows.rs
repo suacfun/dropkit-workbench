@@ -113,3 +113,43 @@ async fn stop_batch() {
     assert!(tasks.iter().any(|x| x.status == Status::Cancelled));
     assert!(tasks.iter().any(|x| x.status == Status::Failed));
 }
+
+#[test]
+fn preview_and_named_workflow_share_the_final_image() {
+    use dropkit_engine::execute::image_plan_preview;
+    use dropkit_engine::{files, registry::Step};
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("长文件名 输入.png");
+    image::RgbImage::new(220, 110).save(&p).unwrap();
+    let mut req = request(&p);
+    req.suffix = "-published".into();
+    if let Action::Resize(o) = &mut req.plan.steps[0].action {
+        o.width = 100;
+    }
+    req.plan.steps.push(Step {
+        enabled: true,
+        action: Action::Rename(files::Options {
+            date: true,
+            sequence: true,
+            ..Default::default()
+        }),
+    });
+    let preview = image_plan_preview(&p, req.plan.clone(), &Control::default()).unwrap();
+    assert_eq!(preview["data"]["width"], 100);
+    assert_eq!(preview["data"]["height"], 50);
+    assert_eq!(preview["data"]["format"], "webp");
+    assert!(!tmp.path().join("DropKit").exists());
+    let out = execute(&req, &mut Control::default()).unwrap();
+    assert_eq!(out.output_bytes, preview["size"]);
+    assert!(
+        out.output_files[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with("输入-published.webp")
+    );
+    let mut wrong = workflow::examples().remove(1);
+    assert!(image_plan_preview(&p, wrong.clone(), &Control::default()).is_err());
+    wrong.steps.clear();
+    assert!(image_plan_preview(&p, wrong, &Control::default()).is_err());
+}

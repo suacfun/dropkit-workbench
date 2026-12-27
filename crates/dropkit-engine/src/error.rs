@@ -6,6 +6,7 @@ pub type Result<T> = std::result::Result<T, Problem>;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Code {
     InvalidInput,
+    ClipboardFormat,
     UnsupportedFormat,
     FileNotFound,
     PermissionDenied,

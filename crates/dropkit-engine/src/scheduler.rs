@@ -14,12 +14,25 @@ use std::{
 use uuid::Uuid;
 
 type Notify = dyn Fn(Option<Status>) + Send + Sync;
+/// Only changed tasks cross IPC. Membership is sent only when the list changes.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Delta {
+    pub cursor: u64,
+    pub order: Option<Vec<String>>,
+    pub updates: Vec<Task>,
+    pub storage_error: Option<Problem>,
+}
+
 struct Slot {
+    revision: u64,
     task: Task,
     control: Control,
     last: Option<Instant>,
 }
 struct State {
+    revision: u64,
+    membership: u64,
     store: Store,
     slots: VecDeque<Slot>,
     limit: usize,
@@ -32,6 +45,7 @@ pub struct Scheduler {
     state: Arc<Mutex<State>>,
     notify: Arc<Notify>,
     rt: tokio::runtime::Handle,
+    sources: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 pub fn default_limit() -> usize {
@@ -91,9 +105,20 @@ impl State {
             .max_by_key(|(i, s)| (s.task.request.priority, std::cmp::Reverse(*i)))
             .map(|x| x.0)
     }
+    fn touch(&mut self, index: usize) {
+        self.revision += 1;
+        self.slots[index].revision = self.revision;
+    }
+    fn members_changed(&mut self) -> u64 {
+        self.revision += 1;
+        self.membership = self.revision;
+        self.membership
+    }
     fn persist(&mut self, index: usize) -> Result<()> {
         let task = &self.slots[index].task;
-        self.store.save_many(std::slice::from_ref(task))
+        self.store.save_many(std::slice::from_ref(task))?;
+        self.touch(index);
+        Ok(())
     }
 }
 
@@ -105,6 +130,8 @@ impl Scheduler {
     ) -> Self {
         Self {
             state: Arc::new(Mutex::new(State {
+                revision: 0,
+                membership: 0,
                 store,
                 slots: VecDeque::new(),
                 limit: limit.clamp(1, 8),
@@ -114,6 +141,7 @@ impl Scheduler {
             })),
             notify: Arc::new(notify),
             rt: tokio::runtime::Handle::current(),
+            sources: Default::default(),
         }
     }
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -124,6 +152,49 @@ impl Scheduler {
     }
     pub fn active(&self) -> Vec<Task> {
         self.lock().slots.iter().map(|s| s.task.clone()).collect()
+    }
+    pub fn is_idle(&self) -> bool {
+        self.lock().slots.is_empty()
+    }
+    pub fn delta(&self, after: u64) -> Delta {
+        let s = self.lock();
+        let reset = after == 0 || after > s.revision;
+        Delta {
+            cursor: s.revision,
+            order: (reset || s.membership > after)
+                .then(|| s.slots.iter().map(|slot| slot.task.id.clone()).collect()),
+            updates: s
+                .slots
+                .iter()
+                .filter(|slot| reset || slot.revision > after)
+                .map(|slot| slot.task.clone())
+                .collect(),
+            storage_error: s.storage_error.clone(),
+        }
+    }
+    pub fn retry_storage(&self) -> Result<()> {
+        let mut s = self.lock();
+        if s.storage_error.is_none() {
+            return Ok(());
+        }
+        // Flush terminal results before dropping their slots. Already published
+        // files are never encoded again during this recovery operation.
+        let tasks = s
+            .slots
+            .iter()
+            .map(|slot| slot.task.clone())
+            .collect::<Vec<_>>();
+        s.store.save_many(&tasks)?;
+        s.slots.retain(|slot| !slot.task.status.done());
+        let version = s.members_changed();
+        for slot in &mut s.slots {
+            slot.revision = version;
+        }
+        s.storage_error = None;
+        drop(s);
+        (self.notify)(None);
+        self.dispatch();
+        Ok(())
     }
     pub fn storage_error(&self) -> Option<Problem> {
         self.lock().storage_error.clone()
@@ -146,6 +217,13 @@ impl Scheduler {
         self.dispatch();
         Ok(())
     }
+    pub fn protect_inputs(&self, files: &[std::path::PathBuf]) {
+        let keys = files.iter().map(|p| crate::paths::key(p));
+        self.sources
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .extend(keys);
+    }
     pub fn submit(&self, req: Request, retry_of: Option<String>) -> Result<String> {
         self.submit_with_secrets(req, retry_of, Default::default())
     }
@@ -167,7 +245,13 @@ impl Scheduler {
         let batch_id = Uuid::new_v4().to_string();
         let mut prototype = req;
         let files = std::mem::take(&mut prototype.files);
-        let protected = Arc::new(files.clone());
+        self.protect_inputs(&files);
+        let canonical = files
+            .iter()
+            .filter_map(|p| p.canonicalize().ok())
+            .collect::<Vec<_>>();
+        self.protect_inputs(&canonical);
+        let destinations = Arc::new(Mutex::new(std::collections::HashSet::new()));
         let selections = if spec.group {
             vec![files]
         } else {
@@ -226,6 +310,7 @@ impl Scheduler {
                 return Err(e.clone());
             }
             s.store.save_many(&tasks)?;
+            let revision = s.members_changed();
             for (sequence, (t, baseline)) in tasks.into_iter().zip(stamps).enumerate() {
                 let weak = Arc::downgrade(&self.state);
                 let id = t.id.clone();
@@ -233,7 +318,8 @@ impl Scheduler {
                 let mut control = Control::new(move |step, stage, ratio| {
                     if let Some(state) = weak.upgrade() {
                         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                        if let Some(slot) = s.slots.iter_mut().find(|e| e.task.id == id) {
+                        if let Some(index) = s.slots.iter().position(|e| e.task.id == id) {
+                            let slot = &mut s.slots[index];
                             let send = slot.task.stage != stage
                                 || slot.task.step != step
                                 || slot.last.is_none_or(|last| {
@@ -244,6 +330,7 @@ impl Scheduler {
                                 slot.task.progress = ratio;
                                 slot.task.step = step;
                                 slot.last = Some(Instant::now());
+                                s.touch(index);
                                 drop(s);
                                 notify(None);
                             }
@@ -252,10 +339,12 @@ impl Scheduler {
                 });
                 control.sequence = sequence;
                 control.secrets = secrets.clone();
-                control.protected = protected.clone();
+                control.sources = self.sources.clone();
+                control.destinations = destinations.clone();
                 control.stamps = baseline;
                 control.id = Some(t.id.clone());
                 s.slots.push_back(Slot {
+                    revision,
                     task: t,
                     control,
                     last: None,
@@ -271,17 +360,21 @@ impl Scheduler {
             let (task, mut control) = {
                 let mut s = self.lock();
                 let Some(i) = s.pick() else { return };
-                if let Err(e) = s.slots[i]
-                    .task
+                let mut started = s.slots[i].task.clone();
+                if let Err(e) = started
                     .transition(Status::Preparing)
-                    .and_then(|_| s.persist(i))
+                    .and_then(|_| s.store.save_many(std::slice::from_ref(&started)))
                 {
+                    // Pending is still the durable and visible state. A retry can
+                    // reserve this slot again without violating transitions.
                     s.storage_error = Some(e);
                     drop(s);
                     (self.notify)(None);
                     return;
                 }
-                (s.slots[i].task.clone(), s.slots[i].control.clone())
+                s.slots[i].task = started.clone();
+                s.touch(i);
+                (started, s.slots[i].control.clone())
             };
             let queue = self.clone();
             self.rt.spawn_blocking(move || {
@@ -339,9 +432,11 @@ impl Scheduler {
         let stop = status == Status::Failed && slot.task.request.plan.failure == Failure::StopBatch;
         let batch = slot.task.batch_id.clone();
         if let Err(e) = s.persist(i) {
+            s.touch(i);
             s.storage_error = Some(e)
         } else {
             s.slots.remove(i);
+            s.members_changed();
         }
         drop(s);
         if stop && let Err(e) = self.cancel(&batch, true) {
@@ -354,6 +449,7 @@ impl Scheduler {
         let mut s = self.lock();
         let mut n = 0;
         let mut cancelled = Vec::new();
+        let revision = s.revision + 1;
         for slot in &mut s.slots {
             let t = &mut slot.task;
             if (if batch { &t.batch_id } else { &t.id }) != id
@@ -368,17 +464,24 @@ impl Scheduler {
             if pending {
                 t.transition(Status::Cancelled)?
             }
+            slot.revision = revision;
             cancelled.push(t.clone());
         }
         if !cancelled.is_empty() {
+            s.members_changed();
             if let Err(e) = s.store.save_many(&cancelled) {
                 s.storage_error = Some(e.clone());
+                drop(s);
+                (self.notify)(None);
                 return Err(e);
             }
-            s.slots.retain(|t| !t.task.status.done())
+            // An earlier terminal snapshot may still be waiting for a storage retry.
+            if s.storage_error.is_none() {
+                s.slots.retain(|t| !t.task.status.done());
+            }
         }
         drop(s);
-        (self.notify)(None);
+        (self.notify)((n > 0).then_some(Status::Cancelled));
         Ok(n)
     }
     pub fn set_priority(&self, id: &str, priority: i8) -> Result<()> {

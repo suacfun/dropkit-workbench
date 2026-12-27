@@ -76,13 +76,12 @@ impl Store {
             "SELECT snapshot FROM tasks WHERE terminal=1
  AND (?1='' OR json_extract(snapshot,'$.status')=?1)
  AND (?2='' OR json_extract(snapshot,'$.toolId')=?2)
- AND (?3='' OR instr(lower(snapshot),lower(?3))>0)
+ AND (?3='' OR instr(lower(replace(snapshot,char(92),'')),lower(?3))>0)
  ORDER BY created DESC,rowid DESC LIMIT 101 OFFSET ?4",
         )?;
-        let rows = stmt.query_map(
-            params![status, tool, text.replace('\\', "\\\\"), offset],
-            |r| r.get::<_, String>(0),
-        )?;
+        let rows = stmt.query_map(params![status, tool, text.replace('\\', ""), offset], |r| {
+            r.get::<_, String>(0)
+        })?;
         rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
     }
     pub fn usage(&self) -> Result<std::collections::BTreeMap<String, u32>> {
@@ -129,6 +128,71 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sqlite_full_keeps_previous_config() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Store::open(&root.path().join("limited.db")).unwrap();
+        db.config("settings", &"original").unwrap();
+        let n: u32 =
+            db.0.pragma_query_value(None, "page_count", |r| r.get(0))
+                .unwrap();
+        db.0.pragma_update(None, "max_page_count", n + 1).unwrap();
+        assert_eq!(
+            db.config("settings", &"a".repeat(512 * 1024))
+                .unwrap_err()
+                .code,
+            Code::DiskFull
+        );
+        assert_eq!(db.read_config::<String>("settings").unwrap(), "original");
+    }
+    #[test]
+    fn search_matches_paths_without_json_escaping() {
+        use crate::model::*;
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(&dir.path().join("q.sqlite")).unwrap();
+        let task = Task {
+            id: "t1".into(),
+            batch_id: "b1".into(),
+            tool_id: "convert".into(),
+            request: Request {
+                files: vec![std::path::PathBuf::from(r"C:\Users\测试\照片 1.png")],
+                plan: Plan {
+                    version: 1,
+                    id: "single".into(),
+                    name: String::new(),
+                    steps: vec![],
+                    failure: Failure::Continue,
+                },
+                directory: None,
+                policy: Policy::Number,
+                priority: 0,
+                suffix: String::new(),
+            },
+            status: Status::Completed,
+            progress: Some(1.),
+            stage: "publish".into(),
+            step: 0,
+            created_at: 1,
+            started_at: Some(1),
+            finished_at: Some(2),
+            error: None,
+            outcome: Outcome::default(),
+            input_bytes: 0,
+            resources: Resources {
+                cpu: false,
+                memory_mb: 256,
+                external: false,
+            },
+            retry_of: None,
+        };
+        db.save_many(std::slice::from_ref(&task)).unwrap();
+        for q in [r"C:\Users", r"C:\\Users", "照片", "CONVERT", "b1"] {
+            assert_eq!(db.search(q, "", "", 0).unwrap().len(), 1, "{q}");
+        }
+        assert!(db.search("absent", "", "", 0).unwrap().is_empty());
+        assert!(db.search("", "Failed", "", 0).unwrap().is_empty());
+        assert_eq!(db.search("", "", "convert", 0).unwrap().len(), 1);
+    }
     #[test]
     fn migration_and_restore() {
         let dir = tempfile::tempdir().unwrap();

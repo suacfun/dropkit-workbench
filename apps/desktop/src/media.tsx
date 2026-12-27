@@ -4,7 +4,7 @@ import { useApp, set, run, get } from './store'
 import { api } from './services'
 import { Select, Toggle } from './components'
 import { Num, type Change } from './editor'
-import type { Action } from './types'
+import type { Action, Media, FileInfo, Plan } from './types'
 import { bytes } from './i18n'
 
 export function Engines() {
@@ -76,6 +76,58 @@ export function Engines() {
     </section>
   )
 }
+export function mediaIssue(plan: Plan, media: Media | null, files: FileInfo[]) {
+  const active = plan.steps.filter((s) => s.enabled)
+  for (const [
+    i,
+    {
+      action: { tool, options: o },
+    },
+  ] of active.entries()) {
+    if (!('codec' in o)) continue
+    if (!media) return 'EngineNotFound'
+    const fmt = String(o.format)
+    const tracks = files.map((f) =>
+      Array.isArray(f.properties?.tracks) ? f.properties.tracks.length : 0,
+    )
+    const required = i === 0 && tracks.some((n) => n > 0)
+    const fast = tool === 'videoTrim' && o.fast
+    if (tool === 'gif') {
+      if (!media.gif) return 'mediaMismatch'
+      if (
+        Number(o.end) > 0 &&
+        Number(o.end) - Number(o.start) > 90 &&
+        (!files.length ||
+          i > 0 ||
+          files.some((f) => Number(f.properties?.duration ?? o.end) - Number(o.start) > 90))
+      )
+        return 'gifRange'
+    } else if (tool.startsWith('video')) {
+      const support = media.videoFormats.find((f) => f.name === fmt)
+      if (
+        !support ||
+        (!fast &&
+          (!support.video.length ||
+            (o.codec !== 'auto' && !support.video.includes(String(o.codec))) ||
+            (required &&
+              (!support.audio.length ||
+                (o.audioCodec !== 'auto' && !support.audio.includes(String(o.audioCodec)))))))
+      )
+        return 'mediaMismatch'
+    } else if (fmt !== 'copy' && !media.audioFormats.includes(fmt)) return 'mediaMismatch'
+    if (i === 0 && tool === 'extract' && tracks.some((n) => !n)) return 'noAudio'
+    if (
+      i === 0 &&
+      (tool.endsWith('Trim') || tool === 'gif') &&
+      files.some(
+        (f) =>
+          Number(f.properties?.duration) > 0 && Number(o.start) >= Number(f.properties?.duration),
+      )
+    )
+      return 'clipRange'
+  }
+  return ''
+}
 export function MediaFields({
   action,
   change,
@@ -96,21 +148,23 @@ export function MediaFields({
   const fast = tool === 'videoTrim' && o.fast
   const length = Number(src?.duration ?? 0)
   const tracks = Array.isArray(src?.tracks) ? src.tracks.length : 0
-  const codecs = media.videoEncoders.filter((e) =>
-    o.format === 'webm' ? e === 'libvpx-vp9' : o.format === 'mkv' || e !== 'libvpx-vp9',
-  )
-  const modes = ['mp4', 'mov', 'mkv', 'webm'].filter((f) =>
-    fast || f === 'webm'
-      ? fast || media.videoEncoders.includes('libvpx-vp9')
-      : media.videoEncoders.some((e) => e !== 'libvpx-vp9'),
-  )
+  const current = media.videoFormats.find((f) => f.name === o.format)
+  const codecs = current?.video ?? []
+  const audioCodecs = current?.audio ?? []
+  const modes = media.videoFormats
+    .filter((f) => fast || (f.video.length > 0 && (!tracks || f.audio.length > 0)))
+    .map((f) => f.name)
   const formats = video
     ? modes
-    : tool === 'extract'
+    : tool === 'extract' || tool === 'stripAudio'
       ? [...media.audioFormats, 'copy']
       : media.audioFormats
-  const size = length * (Number(o.videoKbps) + (tracks ? Number(o.audioKbps) : 0)) * 125
+  const seconds = hasTime
+    ? Math.max(0, Math.min(length, Number(o.end) || length) - Number(o.start))
+    : length
+  const size = seconds * (Number(o.videoKbps) + (tracks ? Number(o.audioKbps) : 0)) * 125
   const lossless = ['wav', 'flac', 'copy'].includes(String(o.format))
+  const impliedCodec = o.audioCodec === 'auto' ? audioCodecs[0] : o.audioCodec
   return (
     <>
       {tool === 'audioJoin' && <p>{t('joinHint')}</p>}
@@ -156,6 +210,7 @@ export function MediaFields({
           onChange={(v) => {
             change('format', v)
             change('codec', 'auto')
+            change('audioCodec', 'auto')
           }}
         />
       )}
@@ -167,6 +222,11 @@ export function MediaFields({
           </div>
           {advanced && (
             <>
+              <Toggle
+                text={t('allowHdrLoss')}
+                checked={!!o.allowHdrLoss}
+                onChange={(v) => change('allowHdrLoss', v)}
+              />
               <Num name="colors" o={o} change={change} min={4} max={256} />
               <Num name="loops" o={o} change={change} min={-1} max={32767} />
               <Select
@@ -210,11 +270,13 @@ export function MediaFields({
                 <Num name="crf" o={o} change={change} min={0} max={51} />
                 <Num name="videoKbps" o={o} change={change} min={0} max={200000} />
               </div>
-              {size > 0 && Number(o.videoKbps) > 0 && (
-                <small>
-                  {t('estimate')} · {bytes(size * 0.85)} – {bytes(size * 1.15)}
-                </small>
-              )}
+              {size > 0 &&
+                Number(o.videoKbps) > 0 &&
+                !['flac', 'pcm_s16le'].includes(String(impliedCodec)) && (
+                  <small>
+                    {t('estimate')} · {bytes(size * 0.85)} – {bytes(size * 1.15)}
+                  </small>
+                )}
             </>
           )}
           <small>{t('crfHint')}</small>
@@ -226,6 +288,14 @@ export function MediaFields({
                 options={['auto', ...codecs]}
                 onChange={(v) => change('codec', v)}
               />
+              {(tracks > 0 || !src) && audioCodecs.length > 0 && (
+                <Select
+                  label={t('audioCodec')}
+                  value={String(o.audioCodec)}
+                  options={['auto', ...audioCodecs]}
+                  onChange={(v) => change('audioCodec', v)}
+                />
+              )}
               {o.format !== 'webm' && o.codec !== 'libvpx-vp9' && (
                 <Select
                   label={t('preset')}
@@ -257,9 +327,14 @@ export function MediaFields({
           onChange={(v) => change('track', Number(v) - 1)}
         />
       )}
-      {advanced && !gif && !fast && !lossless && (
-        <Num name="audioKbps" o={o} change={change} min={32} max={512} />
-      )}
+      {advanced &&
+        !gif &&
+        !fast &&
+        !lossless &&
+        (!video ||
+          ((tracks > 0 || !src) && !['flac', 'pcm_s16le'].includes(String(impliedCodec)))) && (
+          <Num name="audioKbps" o={o} change={change} min={32} max={512} />
+        )}
       {video && Number(src?.subtitles) > 0 && (
         <Toggle
           text={t('subtitles')}

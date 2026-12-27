@@ -129,7 +129,7 @@ pub fn run(
     args: &[OsString],
     ctx: &Control,
     timeout: Duration,
-    duration: Option<f64>,
+    progress: Option<(&str, f64)>,
 ) -> Result<String> {
     ctx.check()?;
     if !exe.is_absolute() || !exe.is_file() {
@@ -166,7 +166,7 @@ pub fn run(
     let (tx, rx) = mpsc::sync_channel(16);
     let out = reader(
         child.stdout.take().expect("piped stdout"),
-        duration.map(|_| tx),
+        progress.map(|_| tx),
     );
     let err = reader(child.stderr.take().expect("piped stderr"), None);
     let started = Instant::now();
@@ -176,7 +176,16 @@ pub fn run(
             ctx.check()?;
             while let Ok(secs) = rx.try_recv() {
                 last = Instant::now();
-                ctx.update("encode", duration.filter(|d| *d > 0.).map(|d| secs / d))?;
+                if let Some((stage, duration)) = progress {
+                    ctx.update(
+                        stage,
+                        if duration > 0. {
+                            Some(secs / duration)
+                        } else {
+                            None
+                        },
+                    )?;
+                }
             }
             if let Some(status) = child.try_wait()? {
                 return Ok(status);
@@ -222,7 +231,7 @@ pub fn run(
         ));
     }
     let output = stdout??;
-    if output.len() >= CAP {
+    if progress.is_none() && output.len() >= CAP {
         return Err(Problem::limit("process metadata"));
     }
     Ok(String::from_utf8_lossy(&output).into_owned())

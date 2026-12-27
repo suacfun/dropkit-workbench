@@ -46,6 +46,13 @@ public class InputFixture {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out Bounds b);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point pt);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,int flag);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h,int n);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(int a,int b,bool c);
+  [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
   [StructLayout(LayoutKind.Sequential)] struct Bounds{public int l,t,r,b;}
   static string ClassOf(IntPtr h){var s=new StringBuilder(200);GetClassName(h,s,200);return s.ToString();}
   public static void Send(int pid,string mode,string file) {
@@ -65,21 +72,40 @@ public class InputFixture {
       PostMessage(win,273,mode=="cancel"?2:1,0);
       return;
     }
-    Bounds b;GetWindowRect(win,out b);
-    Point before=Cursor.Position;
-    Point p=new Point((b.l+b.r)/2,(b.t+b.b)/2);
-    if(GetAncestor(WindowFromPoint(p),2)!=win)throw new Exception("DropKit test window must be visible");
-    var data=new DataObject();data.SetData(DataFormats.FileDrop,true,new string[]{file});
-    {
+    // A fullscreen browser or a terminal may sit above a freshly spawned app.
+    // Park covering windows for this synthetic drag only, then restore them.
+    Bounds b; Point p;
+    var parked=new System.Collections.Generic.List<IntPtr>();
+    try {
+      for(int k=0;k<6;k++){
+        GetWindowRect(win,out b);
+        p=new Point((b.l+b.r)/2,(b.t+b.b)/2);
+        IntPtr cover=GetAncestor(WindowFromPoint(p),2);
+        if(cover==win||cover==IntPtr.Zero)break;
+        string cc=ClassOf(cover);
+        if(cc=="Progman"||cc=="Shell_TrayWnd"||cc=="WorkerW"||cc=="Windows.UI.Core.CoreWindow"||cc=="CEF-OSC-WIDGET")break;
+        ShowWindow(cover,6);
+        parked.Add(cover);
+        System.Threading.Thread.Sleep(250);
+      }
+      GetWindowRect(win,out b);
+      p=new Point((b.l+b.r)/2,(b.t+b.b)/2);
+      if(GetAncestor(WindowFromPoint(p),2)!=win)throw new Exception("DropKit test window must be visible");
+      Point before=Cursor.Position;
+      var data=new DataObject();data.SetData(DataFormats.FileDrop,true,new string[]{file});
       Marshal.ThrowExceptionForHR(OleInitialize(IntPtr.Zero));
-      var src=new Source(){pt=p,win=win};
       try {
-        Cursor.Position=p;
-        int tid=GetCurrentThreadId();
-        var pump=new System.Threading.Thread(()=>{
-        for(int j=0;j<10;j++){System.Threading.Thread.Sleep(110); PostThreadMessage(tid,(uint)(j==0?0x200:0x202),j==0?1:0,(p.Y<<16)|p.X);}
-        });pump.IsBackground=true;pump.Start();uint effect; int hr=DoDragDrop(data,src,1,out effect);Marshal.ThrowExceptionForHR(hr);if(effect!=1)throw new Exception("Drop rejected");
-      }finally{OleUninitialize();if(Math.Abs(Cursor.Position.X-p.X)<8 && Cursor.Position.Y==p.Y)Cursor.Position=before;}
+        var src=new Source(){pt=p,win=win};
+        try {
+          Cursor.Position=p;
+          int tid=GetCurrentThreadId();
+          var pump=new System.Threading.Thread(()=>{
+          for(int j=0;j<10;j++){System.Threading.Thread.Sleep(110); PostThreadMessage(tid,(uint)(j==0?0x200:0x202),j==0?1:0,(p.Y<<16)|p.X);}
+          });pump.IsBackground=true;pump.Start();uint effect; int hr=DoDragDrop(data,src,1,out effect);Marshal.ThrowExceptionForHR(hr);if(effect!=1)throw new Exception("Drop rejected");
+        }finally{if(Math.Abs(Cursor.Position.X-p.X)<8 && Cursor.Position.Y==p.Y)Cursor.Position=before;}
+      }finally{OleUninitialize();}
+    }finally{
+      foreach(var h in parked) ShowWindow(h,9);
     }
   }
 }

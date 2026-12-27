@@ -1,9 +1,10 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
   FilePlus2,
   FolderPlus,
+  ClipboardPaste,
   ArrowUpFromLine,
   File,
   Image,
@@ -23,9 +24,10 @@ import {
 } from 'lucide-react'
 import type { FileInfo, Spec, Page } from './types'
 import { IconButton, Modal, Issue } from './components'
-import { choose, useApp, set, pick, save, navigate } from './store'
+import { choose, useApp, set, pick, save, navigate, pasteFiles, loadThumb } from './store'
 import { bytes, date } from './i18n'
 import { TaskList } from './tasks'
+import { Metadata } from './metadata'
 
 const toolIcons: Record<string, typeof Image> = {
   convert: RefreshCw,
@@ -49,8 +51,20 @@ export function Browser({ small = false }: { small?: boolean }) {
       <IconButton label={t('folder')} onClick={() => pick(true)}>
         <FolderPlus />
       </IconButton>
+      <IconButton label={t('pasteFiles')} onClick={pasteFiles}>
+        <ClipboardPaste />
+      </IconButton>
     </div>
   )
+}
+function FileThumb({ file }: { file: FileInfo }) {
+  const src = useApp((s) => s.thumbs[file.path])
+  useEffect(() => {
+    if (file.kind === 'image' && file.readable && !file.problem) loadThumb(file.path)
+  }, [file.path, file.kind, file.readable, file.problem])
+  if (file.kind === 'image' && src) return <img className="file-thumb" alt="" src={src} />
+  const Icon = toolIcons[file.kind] ?? File
+  return <Icon className={'tint ' + file.kind} />
 }
 export function Inputs({ reorder = false }: { reorder?: boolean }) {
   const files = useApp((s) => s.files)
@@ -91,7 +105,6 @@ export function Inputs({ reorder = false }: { reorder?: boolean }) {
         <div style={{ height: v.getTotalSize(), position: 'relative' }}>
           {v.getVirtualItems().map((r) => {
             const f = files[r.index]!
-            const Icon = toolIcons[f.kind] ?? File
             const p = f.properties
             return (
               <div
@@ -99,7 +112,7 @@ export function Inputs({ reorder = false }: { reorder?: boolean }) {
                 style={{ transform: 'translateY(' + r.start + 'px)' }}
                 key={r.key}
               >
-                <Icon className={'tint ' + f.kind} />
+                <FileThumb file={f} />
                 <div className="grow">
                   <strong title={f.path}>{f.name}</strong>
                   <small>
@@ -108,7 +121,13 @@ export function Inputs({ reorder = false }: { reorder?: boolean }) {
                     ) : (
                       <>
                         {f.mime} {p?.width && p?.height ? ' · ' + p.width + ' × ' + p.height : ''}{' '}
-                        {p?.duration ? ' · ' + Number(p.duration).toFixed(2) + ' s' : ''}{' '}
+                        {p?.duration
+                          ? ' · ' +
+                            new Intl.NumberFormat(document.documentElement.lang || undefined, {
+                              maximumFractionDigits: 2,
+                            }).format(Number(p.duration)) +
+                            ' s'
+                          : ''}{' '}
                         {p?.pages ? ' · ' + p.pages + ' ' + t('pages') : ''}
                       </>
                     )}
@@ -154,7 +173,7 @@ export function Inputs({ reorder = false }: { reorder?: boolean }) {
             {detail.mime} · {bytes(detail.size)} · {detail.modified && date(detail.modified)}
           </p>
           {detail.problem && <Issue problem={detail.problem} />}
-          <pre>{detail.properties && JSON.stringify(detail.properties, null, 2)}</pre>
+          <Metadata value={detail.properties} />
         </Modal>
       )}
     </section>
@@ -207,6 +226,11 @@ export function Workspace({ page }: { page: Page }) {
   const home = page === 'home'
   const usage = useApp((s) => s.usage)
   const count = (id: string) => usage[id] ?? 0
+  const preferred = ['convert', 'compress', 'pdfMerge', 'rename', 'videoConvert', 'extract']
+  const rank = (id: string) => {
+    const pos = preferred.indexOf(id)
+    return pos < 0 ? preferred.length : pos
+  }
   const list = home
     ? files.length
       ? tools.filter((s) => files.every((f) => f.recommended.includes(s.id)))
@@ -215,7 +239,9 @@ export function Workspace({ page }: { page: Page }) {
           .sort(
             (a, b) =>
               Number(settings.favorites.includes(b.id)) -
-                Number(settings.favorites.includes(a.id)) || count(b.id) - count(a.id),
+                Number(settings.favorites.includes(a.id)) ||
+              count(b.id) - count(a.id) ||
+              rank(a.id) - rank(b.id),
           )
           .slice(0, Math.max(settings.favorites.length, 4))
     : tools.filter((t) => t.category === page)

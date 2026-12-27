@@ -3,7 +3,7 @@ use dropkit_engine::{
     Code, Problem, Result, execute, images, inspect,
     model::{FileInfo, Request, Status, Task},
     paths,
-    registry::{Action, Spec, registry},
+    registry::{Spec, registry},
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -131,7 +131,7 @@ pub async fn inspect_files(host: App<'_>, paths: Vec<PathBuf>) -> Result<Selecti
 pub async fn preview(
     host: App<'_>,
     path: PathBuf,
-    action: Option<Action>,
+    plan: Option<Plan>,
 ) -> Result<serde_json::Value> {
     host.check(&path)?;
     let permit = host
@@ -140,11 +140,12 @@ pub async fn preview(
         .acquire_owned()
         .await
         .map_err(|_| Problem::new(Code::Busy, "preview"))?;
+    let cache = host.cache.clone();
     blocking(move || {
         let _permit = permit;
-        match action {
-            Some(a) => execute::image_preview(&path, &a),
-            None => Ok(serde_json::json!({"thumbnail":images::thumbnail(&path)?})),
+        match plan {
+            Some(plan) => execute::image_plan_preview(&path, plan, &Default::default()),
+            None => Ok(serde_json::json!({"thumbnail": images::thumbnail_cached(&path, &cache)?})),
         }
     })
     .await
@@ -191,11 +192,14 @@ pub fn cancel(host: App, id: String, batch: bool) -> Result<usize> {
     host.queue.cancel(&id, batch)
 }
 #[tauri::command]
-pub fn active(host: App) -> Result<Vec<Task>> {
-    if let Some(e) = host.queue.storage_error() {
-        return Err(e);
-    }
-    Ok(host.queue.active())
+pub async fn active(host: App<'_>, after: u64) -> Result<dropkit_engine::scheduler::Delta> {
+    let queue = host.queue.clone();
+    blocking(move || Ok(queue.delta(after))).await
+}
+#[tauri::command]
+pub async fn retry_storage(host: App<'_>) -> Result<()> {
+    let queue = host.queue.clone();
+    blocking(move || queue.retry_storage()).await
 }
 #[tauri::command]
 pub async fn history(host: App<'_>, offset: u32, count: u32) -> Result<Vec<Task>> {
@@ -222,6 +226,34 @@ pub async fn clear_history(app: AppHandle, host: App<'_>) -> Result<bool> {
     })
     .await
 }
+#[tauri::command]
+pub async fn clear_cache(
+    app: AppHandle,
+    host: App<'_>,
+    window: tauri::WebviewWindow,
+) -> Result<u64> {
+    if !confirm(
+        &app,
+        if host.zh() {
+            "清理缩略图缓存和 WebView 缓存？不会删除历史记录、设置或你的文件。"
+        } else {
+            "Clear thumbnail and WebView caches? History, settings and your files are not deleted."
+        }
+        .into(),
+    ) {
+        return Ok(0);
+    }
+    let cache = host.cache.clone();
+    blocking(move || {
+        let removed = images::clear_thumbnail_cache(&cache)?;
+        window
+            .clear_all_browsing_data()
+            .map_err(|e| Problem::new(Code::InternalError, e.to_string()))?;
+        Ok(removed)
+    })
+    .await
+}
+
 #[tauri::command]
 pub fn reveal(host: App, id: String) -> Result<()> {
     let t = host.queue.with_store(|db| db.get(&id))?;
@@ -252,7 +284,7 @@ pub fn reveal(host: App, id: String) -> Result<()> {
 pub async fn configure_media(app: AppHandle, host: App<'_>, mode: String) -> Result<Init> {
     let h = host.inner().clone();
     blocking(move||{
- if !h.queue.active().is_empty(){return Err(Problem::new(Code::Busy,"wait for queue"))}
+ if !h.queue.is_idle(){return Err(Problem::new(Code::Busy,"wait for queue"))}
  let engine=match mode.as_str(){
  "forget"=>None,
  "check"=>{

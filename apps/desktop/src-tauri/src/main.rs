@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod clipboard;
 mod commands;
 mod state;
 use dropkit_engine::{model::Status, scheduler::Scheduler, storage::Store};
@@ -46,7 +47,7 @@ fn main() {
                     if let Some(Status::Completed | Status::Failed) = finished
                         && let Some(host) = handle.try_state::<Host>()
                         && host.prefs().notifications
-                        && host.queue.active().is_empty()
+                        && host.queue.is_idle()
                     {
                         let msg = if host.zh() {
                             "队列已结束，请查看处理结果。"
@@ -70,9 +71,15 @@ fn main() {
                 grants: Arc::default(),
                 settings: Arc::new(Mutex::new(settings.clone())),
                 preview: Arc::new(tokio::sync::Semaphore::new(1)),
+                cache: root.join("thumbnails"),
             };
-            if let Some(p) = settings.directory {
+            if let Some(p) = settings.directory.clone() {
                 host.grants().outputs.insert(p);
+            }
+            if settings.start_maximized
+                && let Some(w) = app.get_webview_window("main")
+            {
+                let _ = w.maximize();
             }
             app.manage(host);
             Ok(())
@@ -95,7 +102,7 @@ fn main() {
                         tracing::warn!(error=%e,"drop event")
                     }
                 }
-                WindowEvent::CloseRequested { api, .. } if !host.queue.active().is_empty() => {
+                WindowEvent::CloseRequested { api, .. } if !host.queue.is_idle() => {
                     api.prevent_close();
                     if let Err(e) = window.emit("confirm-exit", ()) {
                         tracing::warn!(error=%e,"close event")
@@ -118,6 +125,7 @@ fn main() {
             commands::mapping,
             commands::configure_media,
             commands::pick,
+            clipboard::paste,
             commands::scan,
             commands::save,
             commands::output,
@@ -126,9 +134,11 @@ fn main() {
             commands::submit,
             commands::retry,
             commands::active,
+            commands::retry_storage,
             commands::history,
             commands::cancel,
             commands::clear_history,
+            commands::clear_cache,
             commands::reveal,
             quit
         ])
@@ -142,7 +152,7 @@ fn main() {
 #[tauri::command]
 async fn quit(app: tauri::AppHandle, host: tauri::State<'_, Host>) -> dropkit_engine::Result<()> {
     host.queue.shutdown()?;
-    while !host.queue.active().is_empty() {
+    while !host.queue.is_idle() {
         if let Some(e) = host.queue.storage_error() {
             return Err(e);
         }

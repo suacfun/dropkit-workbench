@@ -10,10 +10,50 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{"label":"main","title":"DropKit","width":1200,"height":800,"minWidth":960,"minHeight":640,"center":true,"dragDropEnabled":true}],
+    "windows": [
+      {
+        "label": "main",
+        "title": "DropKit",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 640,
+        "center": true,
+        "dragDropEnabled": true
+      }
+    ],
     "security": {
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
     }
   },
-  "bundle": {"active":true,"targets":["nsis"],"icon":["icons/icon.ico","icons/icon.png"],"licenseFile":"../../../LICENSE","windows":{"webviewInstallMode":{"type":"skip"},"nsis":{"installMode":"currentUser","languages":["English","SimpChinese"],"displayLanguageSelector":true}}}
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "licenseFile": "../../../LICENSE",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "skip"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "English",
+          "SimpChinese"
+        ],
+        "displayLanguageSelector": true,
+        "compression": "zlib"
+      }
+    },
+    "resources": {
+      "../../../LICENSE": "LICENSE",
+      "../../../NOTICE": "NOTICE",
+      "../../../THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+    }
+  }
 }

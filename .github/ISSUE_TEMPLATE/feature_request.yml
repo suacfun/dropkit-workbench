@@ -1,0 +1,49 @@
+name: Feature request
+description: Suggest a capability or an improvement
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the real task and what currently gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: What should DropKit do? Mention defaults you expect and what must stay safe (originals, confirmations).
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Images
+        - Video / audio
+        - PDF
+        - File tools
+        - Workflows
+        - Queue / history
+        - Settings / UI / localization
+        - Packaging / distribution
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing tools, manual steps, or why current options are not enough.
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Project fit
+      options:
+        - label: This can work fully offline without accounts, telemetry or uploads.
+          required: true
+        - label: I am not asking for a mock, placeholder button or generated demo data.
+          required: true

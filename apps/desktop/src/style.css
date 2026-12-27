@@ -518,6 +518,14 @@ span.tint {
   align-items: center;
   padding: 0 var(--gap);
 }
+.file-thumb {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--bg);
+}
 .file-row strong,
 .file-row small,
 .task-row > span,
@@ -821,4 +829,30 @@ progress {
 }
 .page-order > div {
   touch-action: none;
+}
+
+.metadata {
+  display: grid;
+  grid-template-columns: minmax(7rem, 34%) 1fr;
+  line-height: 1.6;
+  margin-block: 8px;
+}
+.metadata > * {
+  min-width: 0;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.metadata dt {
+  color: var(--sub);
+  padding-right: 8px;
+}
+.metadata dd {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 800px) {
+  footer .engine-status,
+  footer .engine-status + span {
+    display: none;
+  }
 }
